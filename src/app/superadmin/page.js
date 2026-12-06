@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
+import { LayoutDashboard, ShieldCheck, Truck, Wallet } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { fetchSuperAdminOverview, approveVendorAction } from '@/actions/admin';
 
 export default function SuperAdminDashboard() {
   /* ==========================================================
@@ -11,57 +14,43 @@ export default function SuperAdminDashboard() {
   const [modFilter, setModFilter] = useState('all');
   const [toasts, setToasts] = useState([]);
 
-  // Business Logic States
-  const [applications, setApplications] = useState([
-    { id: 'APP-201', name: 'Lumière Beauty Co.', type: 'Vendor', country: 'France', date: '2026-07-14', split: 15, avatar: 'LB' },
-    { id: 'APP-202', name: 'Sana Kids Wear', type: 'Vendor', country: 'Pakistan', date: '2026-07-15', split: 12, avatar: 'SK' },
-    { id: 'APP-203', name: 'Zara M.', type: 'Affiliate', country: 'UAE', date: '2026-07-16', split: 8, avatar: 'ZM' }
-  ]);
-
-  const [shippingZones, setShippingZones] = useState([
-    { id: 'Z1', name: 'North America', countries: 'USA, Canada, Mexico', rate: 9.99, days: '3-5', active: true },
-    { id: 'Z2', name: 'Europe', countries: 'UK, France, Germany, Spain', rate: 14.50, days: '5-8', active: true },
-    { id: 'Z3', name: 'Middle East & South Asia', countries: 'UAE, Pakistan, India, KSA', rate: 11.00, days: '4-7', active: true }
-  ]);
-  const [zoneCounter, setZoneCounter] = useState(3);
-
-  const [taxOverrides, setTaxOverrides] = useState([
-    { id: 'T1', country: 'United Kingdom', rate: 20, active: true },
-    { id: 'T2', country: 'Germany', rate: 19, active: true },
-    { id: 'T3', country: 'United Arab Emirates', rate: 5, active: false }
-  ]);
-  const [taxCounter, setTaxCounter] = useState(3);
-
-  const [ledgerRows, setLedgerRows] = useState([
-    { id: 'PO-501', recipient: 'Lumière Beauty Co.', type: 'Vendor', amount: 3240.50, due: '2026-07-20', status: 'Pending' },
-    { id: 'PO-502', recipient: 'Zara M.', type: 'Affiliate', amount: 412.80, due: '2026-07-19', status: 'Pending' },
-    { id: 'PO-503', recipient: 'NovaTech Gadgets', type: 'Vendor', amount: 8110.00, due: '2026-07-22', status: 'Pending' },
-    { id: 'PO-504', recipient: 'Hamid R.', type: 'Affiliate', amount: 155.20, due: '2026-07-18', status: 'Pending' }
-  ]);
-
-  const [releasedTotal, setReleasedTotal] = useState(0);
-  const [overrideCount, setOverrideCount] = useState(0);
-  const [crossBorderActive, setCrossBorderActive] = useState(true);
-  const [isSavingLogistics, setIsSavingLogistics] = useState(false);
-
-  // Modal Control State
+  const [applications, setApplications] = useState([]);
+  const [ledgerRows, setLedgerRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
   const [payoutModal, setPayoutModal] = useState({ isOpen: false, row: null });
-
-  // Override Form States
   const [overrideForm, setOverrideForm] = useState({ recipient: '', amount: '', reason: '' });
+  // No authoritative logistics, audit, or financial settlement source has been supplied.
+  const shippingZones = [], taxOverrides = [], activityLog = [];
+  const crossBorderActive = false;
+  const overrideCount = '—', releasedTotal = null, pendingTotal = null;
 
-  // Activity Log
-  const activityLog = [
-    { time: '15:35:37', event: 'Payout requested', entity: 'Lumière Beauty Co.', status: 'Pending', color: 'orange' },
-    { time: '15:20:12', event: 'Vendor application submitted', entity: 'Sana Kids Wear', status: 'New', color: 'blue' },
-    { time: '14:58:03', event: 'Affiliate link flagged', entity: 'Zara M.', status: 'Review', color: 'orange' },
-    { time: '14:40:11', event: 'Order dispatched', entity: 'ORD-7743', status: 'Shipped', color: 'green' }
-  ];
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const data = await fetchSuperAdminOverview();
+        if (!data) throw new Error();
+        if (active) {
+          setApplications(data.applications);
+          setLedgerRows(data.payouts);
+        }
+      } catch {
+        if (active) setError('Unable to verify admin records. Please reload.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, []);
 
   /* ==========================================================
      UTILITIES & HELPERS
      ========================================================== */
-  const fmt = (n) => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmt = (n) => n == null || !Number.isFinite(Number(n)) ? 'Unavailable' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const badgeColor = (color) => {
     const mappings = {
@@ -85,125 +74,28 @@ export default function SuperAdminDashboard() {
   /* ==========================================================
      ACTION HANDLERS
      ========================================================== */
-  // Moderation Handlers
-  const handleSplitChange = (id, val) => {
-    setApplications((prev) => prev.map((app) => (app.id === id ? { ...app, split: Number(val) } : app)));
-  };
-
-  const handleApplicationDecision = (id, action) => {
-    const app = applications.find((a) => a.id === id);
-    if (!app) return;
-
-    if (action === 'approve') {
-      triggerToast(`${app.name} approved with ${app.split}% commission split.`, 'success');
-    } else {
-      triggerToast(`${app.name}'s application was rejected.`, 'error');
+  const unavailable = () => triggerToast('This operation requires a verified backend.', 'error');
+  const handleApplicationDecision = async (id, action) => {
+    const app = applications.find(item => item.id === id);
+    if (!app || lock.current) return;
+    if (action !== 'approve' || app.type !== 'Vendor') return unavailable();
+    lock.current = true;
+    setBusy(true);
+    try {
+      const result = await approveVendorAction(id);
+      if (!result?.success) throw new Error(result?.error || 'Approval failed.');
+      setApplications(prev => prev.filter(item => item.id !== id));
+      triggerToast('Vendor approval confirmed.');
+    } catch (err) {
+      triggerToast(err.message || 'Approval failed.', 'error');
+    } finally {
+      lock.current = false;
+      setBusy(false);
     }
-    setApplications((prev) => prev.filter((a) => a.id !== id));
   };
+  const handleApplyOverrideForm = (e) => { e.preventDefault(); unavailable(); };
+  const triggerReleasePayoutModal = (row) => setPayoutModal({ isOpen: true, row });
 
-  // Logistics Handlers
-  const handleAddZone = () => {
-    const nextId = zoneCounter + 1;
-    setZoneCounter(nextId);
-    setShippingZones((prev) => [
-      ...prev,
-      { id: `Z${nextId}`, name: 'New Zone', countries: 'Add countries...', rate: 0.00, days: '—', active: true }
-    ]);
-    triggerToast('New shipping zone added — edit the details.', 'info');
-  };
-
-  const handleUpdateZone = (id, field, value) => {
-    setShippingZones((prev) =>
-      prev.map((z) => (z.id === id ? { ...z, [field]: field === 'rate' ? parseFloat(value) || 0 : value } : z))
-    );
-  };
-
-  const handleRemoveZone = (id) => {
-    setShippingZones((prev) => prev.filter((z) => z.id !== id));
-    triggerToast('Shipping zone removed.', 'error');
-  };
-
-  const handleAddTaxOverride = () => {
-    const nextId = taxCounter + 1;
-    setTaxCounter(nextId);
-    setTaxOverrides((prev) => [
-      ...prev,
-      { id: `T${nextId}`, country: 'New Country', rate: 0, active: false }
-    ]);
-    triggerToast('Tax override row added.', 'info');
-  };
-
-  const handleUpdateTax = (id, field, value) => {
-    setTaxOverrides((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, [field]: field === 'rate' ? parseFloat(value) || 0 : value } : t))
-    );
-  };
-
-  const handleToggleTax = (id) => {
-    setTaxOverrides((prev) => prev.map((t) => (t.id === id ? { ...t, active: !t.active } : t)));
-  };
-
-  const handleRemoveTax = (id) => {
-    setTaxOverrides((prev) => prev.filter((t) => t.id !== id));
-    triggerToast('Tax override removed.', 'error');
-  };
-
-  const handleSaveLogistics = () => {
-    setIsSavingLogistics(true);
-    setTimeout(() => {
-      setIsSavingLogistics(false);
-      triggerToast('Global logistics configuration saved successfully.', 'success');
-    }, 900);
-  };
-
-  // Ledger Handlers
-  const triggerReleasePayoutModal = (row) => {
-    setPayoutModal({ isOpen: true, row });
-  };
-
-  const handleConfirmPayout = () => {
-    const targetRow = payoutModal.row;
-    if (!targetRow) return;
-
-    setLedgerRows((prev) =>
-      prev.map((r) => (r.id === targetRow.id ? { ...r, status: 'Released' } : r))
-    );
-    setReleasedTotal((prev) => prev + targetRow.amount);
-    triggerToast(`Payout of ${fmt(targetRow.amount)} released to ${targetRow.recipient}.`, 'success');
-    setPayoutModal({ isOpen: false, row: null });
-  };
-
-  const handleApplyOverrideForm = (e) => {
-    e.preventDefault();
-    const { recipient, amount, reason } = overrideForm;
-    const parsedAmount = parseFloat(amount);
-
-    if (!recipient.trim() || isNaN(parsedAmount) || parsedAmount === 0) {
-      triggerToast('Enter a recipient and a non-zero amount to apply an override.', 'error');
-      return;
-    }
-
-    const nextOverrideCount = overrideCount + 1;
-    setOverrideCount(nextOverrideCount);
-
-    const newRow = {
-      id: `OV-${100 + nextOverrideCount}`,
-      recipient: recipient.trim(),
-      type: parsedAmount >= 0 ? 'Vendor' : 'Affiliate',
-      amount: Math.abs(parsedAmount),
-      due: new Date().toISOString().slice(0, 10),
-      status: 'Released'
-    };
-
-    setLedgerRows((prev) => [newRow, ...prev]);
-    setReleasedTotal((prev) => prev + Math.abs(parsedAmount));
-    setOverrideForm({ recipient: '', amount: '', reason: '' });
-    triggerToast(`Manual override applied for ${recipient}${reason ? ' — ' + reason : ''}.`, 'info');
-  };
-
-  // Compute stats values dynamically
-  const pendingTotal = ledgerRows.filter((r) => r.status === 'Pending').reduce((sum, r) => sum + r.amount, 0);
   const filteredApplications = modFilter === 'all' ? applications : applications.filter((a) => a.type === modFilter);
   const pageTitles = {
     overview: 'Ecosystem Performance',
@@ -229,6 +121,7 @@ export default function SuperAdminDashboard() {
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30 h-16 flex items-center justify-between px-4 sm:px-8">
         <div className="flex items-center gap-4">
           <button 
+            aria-label="Open administration navigation" aria-expanded={sidebarOpen}
             onClick={() => setSidebarOpen(true)}
             className="p-2 hover:bg-slate-100 rounded-lg lg:hidden transition-colors"
           >
@@ -253,21 +146,22 @@ export default function SuperAdminDashboard() {
               className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 lg:hidden"
             />
           )}
-          <aside className={`fixed lg:sticky top-0 lg:top-16 left-0 h-[calc(100vh-4rem)] w-64 bg-white border-r border-slate-200 z-50 transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-            <nav className="p-4 flex flex-col gap-1 h-full">
+          <aside className={`fixed lg:sticky top-0 lg:top-16 left-0 h-[calc(100vh-4rem)] w-64 bg-white border-r border-slate-200 z-50 transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : 'invisible -translate-x-full lg:visible'}`}>
+            <nav className="p-4 flex flex-col gap-1 h-full overflow-y-auto">
               {[
-                { id: 'overview', label: 'Overview Metrics', icon: '⚡' },
-                { id: 'moderation', label: 'User Approvals', icon: '🛡️', badge: applications.length },
-                { id: 'logistics', label: 'Global Logistics', icon: '🌐' },
-                { id: 'ledger', label: 'Financial Matrix', icon: '💼' }
+                { id: 'overview', label: 'Overview Metrics', icon: LayoutDashboard },
+                { id: 'moderation', label: 'User Approvals', icon: ShieldCheck, badge: applications.length },
+                { id: 'logistics', label: 'Global Logistics', icon: Truck },
+                { id: 'ledger', label: 'Financial Matrix', icon: Wallet }
               ].map((item) => (
                 <button
                   key={item.id}
+                  aria-pressed={activeTab === item.id}
                   onClick={() => { setActiveTab(item.id); setSidebarOpen(false); }}
                   className={`flex items-center justify-between px-4 py-3 text-sm font-semibold rounded-xl transition-all ${activeTab === item.id ? 'bg-purple-50 text-purple-700 shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-base">{item.icon}</span>
+                    <item.icon size={18} aria-hidden="true" />
                     <span>{item.label}</span>
                   </div>
                   {item.badge ? (
@@ -275,27 +169,32 @@ export default function SuperAdminDashboard() {
                   ) : null}
                 </button>
               ))}
+              <Link href="/superadmin/affiliate-applications" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Affiliate applications</Link>
+              <Link href="/superadmin/catalogue" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Vendor &amp; catalogue management</Link>
             </nav>
           </aside>
         </>
 
         {/* Dashboard Active Route Component Container */}
-        <main className="flex-1 p-4 sm:p-8 overflow-x-hidden max-w-7xl mx-auto w-full">
+        <main className="flex-1 min-w-0 p-4 sm:p-8 overflow-x-auto max-w-7xl mx-auto w-full">
+          {loading && <p role="status" className="text-sm text-slate-500 mb-4">Loading records...</p>}
+          {error && <p role="alert" className="text-sm text-red-700 mb-4">{error}</p>}
+          <p className="text-xs text-slate-500 mb-4">Vendor approvals and recorded payout requests only. Affiliate approvals, logistics, activity audit and financial settlement are not yet verified.</p>
           
           {/* TAB 1: GENERAL OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-8 animate-fade-in">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Total Pipeline Payout</p>
-                  <h3 className="text-2xl font-black text-slate-900 mt-2">{fmt(pendingTotal + releasedTotal)}</h3>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Verified Payout Total</p>
+                  <h3 className="text-2xl font-black text-slate-900 mt-2">{fmt(null)}</h3>
                 </div>
                 <div onClick={() => setActiveTab('moderation')} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow cursor-pointer border-l-4 border-l-orange-500">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Pending Validations</p>
-                  <h3 className="text-2xl font-black text-slate-900 mt-2">{applications.length} Profiles</h3>
+                  <h3 className="text-2xl font-black text-slate-900 mt-2">{'See catalogue management'}</h3>
                 </div>
                 <div onClick={() => setActiveTab('ledger')} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Released Funds Balance</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Verified Released Funds</p>
                   <h3 className="text-2xl font-black text-purple-600 mt-2">{fmt(releasedTotal)}</h3>
                 </div>
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
@@ -318,6 +217,7 @@ export default function SuperAdminDashboard() {
                         </tr>
                       </thead>
                       <tbody>
+                        {!activityLog.length && <tr><td colSpan={4} className="py-4 text-slate-500">Audit stream unavailable.</td></tr>}
                         {activityLog.map((row, i) => (
                           <tr key={i} className="border-b last:border-0 border-slate-50">
                             <td className="py-4 text-slate-500">{row.time}</td>
@@ -367,8 +267,8 @@ export default function SuperAdminDashboard() {
                         placeholder="Internal notes..." 
                       />
                     </div>
-                    <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs py-3 rounded-xl transition-colors tracking-wide uppercase">
-                      Commit Manual Adjustment
+                    <button type="submit" disabled className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs py-3 rounded-xl transition-colors tracking-wide uppercase">
+                      Commit Manual Adjustment (Unavailable)
                     </button>
                   </form>
                 </div>
@@ -382,7 +282,7 @@ export default function SuperAdminDashboard() {
               <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 bg-white p-4 rounded-xl border border-slate-200">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-bold text-slate-500 uppercase tracking-wider">Queue Filtering Matrix:</span>
-                  <span className="bg-purple-100 text-purple-700 text-xs font-black px-2.5 py-0.5 rounded-full">{applications.length} Pending</span>
+                  <span className="bg-purple-100 text-purple-700 text-xs font-black px-2.5 py-0.5 rounded-full">{'Legacy queue'}</span>
                 </div>
                 <div className="flex gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
                   {['all', 'Vendor', 'Affiliate'].map((filter) => (
@@ -400,8 +300,8 @@ export default function SuperAdminDashboard() {
               {filteredApplications.length === 0 ? (
                 <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
                   <span className="text-3xl block mb-2">🎉</span>
-                  <p className="font-bold text-slate-700 text-sm">All verification structures completed.</p>
-                  <p className="text-xs text-slate-400 mt-1">No pending verification components await platform moderation layout views.</p>
+                  <p className="font-bold text-slate-700 text-sm">{loading || error ? 'Verification queue unavailable' : 'Use Vendor & catalogue management to review applications'}</p>
+                  <p className="text-xs text-slate-400 mt-1">This legacy queue does not include the new vendor request workflow. Affiliate records are available on the separate review page.</p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -425,27 +325,27 @@ export default function SuperAdminDashboard() {
                         <div className="flex-grow md:w-1/3">
                           <div className="flex justify-between items-center mb-1.5">
                             <label className="text-[11px] font-black text-slate-400 uppercase tracking-wider">Commission Split Engine Mapping</label>
-                            <span className="text-sm font-black text-purple-600">{app.split}%</span>
+                            <span className="text-sm font-black text-purple-600">Unavailable</span>
                           </div>
                           <input 
                             type="range" 
                             min="0" 
                             max="40" 
-                            value={app.split} 
-                            onChange={(e) => handleSplitChange(app.id, e.target.value)}
+                            value={0} 
+                            disabled
                             className="w-full h-1.5 rounded-full bg-slate-100 accent-purple-600 cursor-pointer"
                           />
                         </div>
 
                         <div className="flex flex-col sm:flex-row gap-2 justify-end xl:w-auto">
                           <button 
-                            onClick={() => handleApplicationDecision(app.id, 'approve')}
+                            disabled title="Use Vendor & catalogue management"
                             className="bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition-colors flex items-center gap-1.5 w-full sm:w-auto"
                           >
                             Approve
                           </button>
                           <button 
-                            onClick={() => handleApplicationDecision(app.id, 'reject')}
+                            disabled title="Rejection workflow not connected"
                             className="bg-white border border-slate-200 hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-slate-600 text-xs font-bold px-4 py-2.5 rounded-xl transition-all w-full sm:w-auto"
                           >
                             Reject
@@ -467,10 +367,10 @@ export default function SuperAdminDashboard() {
                 <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-b border-slate-100 pb-4">
                   <div>
                     <h3 className="text-base font-bold text-slate-900">International Cargo Cross-Border Protocol</h3>
-                    <p className="text-xs text-slate-400 mt-0.5">Toggle automated worldwide fulfillment parameters natively platform-wide.</p>
+                    <p className="text-xs text-slate-400 mt-0.5">Configuration is unavailable until shipping and tax integration is verified.</p>
                   </div>
                   <button 
-                    onClick={() => setCrossBorderActive(!crossBorderActive)}
+                    disabled
                     className={`w-12 h-6 rounded-full transition-colors relative ${crossBorderActive ? 'bg-purple-600' : 'bg-slate-200'}`}
                   >
                     <span className={`absolute top-1 left-1 bg-white w-4 h-4 rounded-full transition-transform ${crossBorderActive ? 'translate-x-6' : 'translate-x-0'}`} />
@@ -481,7 +381,7 @@ export default function SuperAdminDashboard() {
                   <div className="flex justify-between items-center">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">Shipping Zones & Dynamic Multi-tier Rates</h4>
                     <button 
-                      onClick={handleAddZone}
+                      disabled
                       className="text-purple-600 hover:text-purple-700 font-bold text-xs flex items-center gap-1"
                     >
                       + Add New Zone
@@ -494,12 +394,12 @@ export default function SuperAdminDashboard() {
                         <div className="flex-grow grid grid-cols-1 md:grid-cols-3 gap-3">
                           <input 
                             value={z.name} 
-                            onChange={(e) => handleUpdateZone(z.id, 'name', e.target.value)}
+                            disabled
                             className="text-sm font-bold text-slate-800 bg-transparent border-b border-transparent focus:border-purple-400 outline-none" 
                           />
                           <input 
                             value={z.countries} 
-                            onChange={(e) => handleUpdateZone(z.id, 'countries', e.target.value)}
+                            disabled
                             className="text-xs font-medium text-slate-400 bg-transparent border-b border-transparent focus:border-purple-400 outline-none md:col-span-2" 
                           />
                         </div>
@@ -510,18 +410,18 @@ export default function SuperAdminDashboard() {
                               type="number" 
                               step="0.01" 
                               value={z.rate} 
-                              onChange={(e) => handleUpdateZone(z.id, 'rate', e.target.value)}
+                              disabled
                               className="w-24 pl-6 pr-3 py-1.5 text-xs font-bold border border-slate-200 rounded-lg focus:ring-2 focus:ring-purple-500 bg-white outline-none" 
                             />
                           </div>
                           <input 
                             value={z.days} 
-                            onChange={(e) => handleUpdateZone(z.id, 'days', e.target.value)}
+                            disabled
                             className="w-20 px-2 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg text-center focus:ring-2 focus:ring-purple-500 bg-white outline-none" 
                             placeholder="days" 
                           />
                           <button 
-                            onClick={() => handleRemoveZone(z.id)}
+                            disabled
                             className="text-slate-300 hover:text-red-500 p-1.5 transition-colors"
                           >
                             🗑️
@@ -536,7 +436,7 @@ export default function SuperAdminDashboard() {
                   <div className="flex justify-between items-center">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">Country-Specific Tax Compliance Matrix Overrides</h4>
                     <button 
-                      onClick={handleAddTaxOverride}
+                      disabled
                       className="text-purple-600 hover:text-purple-700 font-bold text-xs flex items-center gap-1"
                     >
                       + Add Tax Override
@@ -559,7 +459,7 @@ export default function SuperAdminDashboard() {
                             <td className="p-4">
                               <input 
                                 value={t.country} 
-                                onChange={(e) => handleUpdateTax(t.id, 'country', e.target.value)}
+                                disabled
                                 className="font-bold text-slate-700 bg-transparent border-b border-transparent focus:border-purple-400 outline-none w-full" 
                               />
                             </td>
@@ -568,13 +468,13 @@ export default function SuperAdminDashboard() {
                                 type="number" 
                                 step="0.1" 
                                 value={t.rate} 
-                                onChange={(e) => handleUpdateTax(t.id, 'rate', e.target.value)}
+                                disabled
                                 className="w-20 px-2 py-1 text-xs border border-slate-200 rounded font-semibold focus:ring-2 focus:ring-purple-500 outline-none" 
                               />
                             </td>
                             <td className="p-4">
                               <button 
-                                onClick={() => handleToggleTax(t.id)}
+                                disabled
                                 className={`w-9 h-5 rounded-full transition-colors relative ${t.active ? 'bg-purple-600' : 'bg-slate-200'}`}
                               >
                                 <span className={`absolute top-0.5 left-0.5 bg-white w-4 h-4 rounded-full transition-transform ${t.active ? 'translate-x-4' : 'translate-x-0'}`} />
@@ -582,7 +482,7 @@ export default function SuperAdminDashboard() {
                             </td>
                             <td className="p-4 text-right">
                               <button 
-                                onClick={() => handleRemoveTax(t.id)}
+                                disabled
                                 className="text-slate-300 hover:text-red-500 transition-colors"
                               >
                                 🗑️
@@ -597,11 +497,10 @@ export default function SuperAdminDashboard() {
 
                 <div className="flex justify-end pt-4 border-t border-slate-100">
                   <button 
-                    onClick={handleSaveLogistics}
-                    disabled={isSavingLogistics}
+                    disabled
                     className="bg-purple-600 hover:bg-purple-700 disabled:bg-purple-400 text-white text-xs font-bold px-6 py-3 rounded-xl transition-all tracking-wide uppercase flex items-center gap-2 shadow-md shadow-purple-100"
                   >
-                    {isSavingLogistics ? 'Processing...' : 'Save Logistics Parameters'}
+                    Save Logistics Parameters (Unavailable)
                   </button>
                 </div>
               </div>
@@ -633,13 +532,14 @@ export default function SuperAdminDashboard() {
                       <tr className="border-b border-slate-200 bg-slate-50 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
                         <th className="p-4">Recipient Structure</th>
                         <th className="p-4">Operational Class</th>
-                        <th className="p-4">Net Allocation</th>
+                        <th className="p-4">Recorded Amount (currency unverified)</th>
                         <th className="p-4">Maturity Date</th>
                         <th className="p-4">Fulfillment Status</th>
                         <th className="p-4 text-right">Execution Controls</th>
                       </tr>
                     </thead>
                     <tbody>
+                      {!ledgerRows.length && <tr><td colSpan={6} className="p-4 text-slate-500">{loading || error ? 'Records unavailable' : 'No recorded payout requests'}</td></tr>}
                       {ledgerRows.map((row) => (
                         <tr key={row.id} className="border-b last:border-0 border-slate-100 hover:bg-slate-50/50 transition-colors">
                           <td className="p-4 font-bold text-slate-900">{row.recipient}</td>
@@ -649,7 +549,7 @@ export default function SuperAdminDashboard() {
                           <td className="p-4 font-bold text-slate-800">{fmt(row.amount)}</td>
                           <td className="p-4 font-semibold text-slate-400">{row.due}</td>
                           <td className="p-4">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider ${row.status === 'Pending' ? 'bg-amber-100 text-amber-700' : 'bg-green-100 text-green-700'}`}>{row.status}</span>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider ${'bg-slate-100 text-slate-700'}`}>{row.status}</span>
                           </td>
                           <td className="p-4 text-right">
                             {row.status === 'Pending' ? (
@@ -660,7 +560,7 @@ export default function SuperAdminDashboard() {
                                 Release Payout
                               </button>
                             ) : (
-                              <span className="text-xs font-bold text-green-600 flex items-center justify-end gap-1">✓ Cleared</span>
+                              <span className="text-xs font-bold text-green-600 flex items-center justify-end gap-1">{row.status}</span>
                             )}
                           </td>
                         </tr>
@@ -680,10 +580,10 @@ export default function SuperAdminDashboard() {
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 w-full max-w-sm animate-scale-in">
             <h3 className="text-base font-bold text-slate-900">Authorize Platform Disbursal</h3>
-            <p className="text-xs text-slate-400 mt-1">Confirming this step instantly releases cleared system funds ledger-wide.</p>
+            <p className="text-xs text-slate-400 mt-1">Settlement is not connected. No money will be released.</p>
             
             <div className="my-4 p-4 bg-slate-50 rounded-xl border border-slate-100 space-y-1.5">
-              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Disbursal Target Amount</p>
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Recorded Amount (currency unverified)</p>
               <p className="text-xl font-black text-slate-900">{fmt(payoutModal.row.amount)}</p>
               <p className="text-xs font-semibold text-purple-600 mt-1">To: {payoutModal.row.recipient}</p>
             </div>
@@ -696,7 +596,7 @@ export default function SuperAdminDashboard() {
                 Cancel
               </button>
               <button 
-                onClick={handleConfirmPayout}
+                disabled
                 className="bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition-colors shadow-lg shadow-purple-100"
               >
                 Confirm Release

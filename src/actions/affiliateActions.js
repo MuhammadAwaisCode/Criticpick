@@ -1,22 +1,30 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { splitPendingVsApproved } from '@/lib/mlmLogic';
+import { getApprovedAffiliate } from '@/lib/permissions.js';
+import { fetchPublicProduct, fetchPublicStorefront } from '@/actions/storefrontActions';
 
-// Helper function to resolve user ID safely from Next.js Auth Session
-async function getUserId(providedId) {
+// Resolve the affiliate ID from the verified session, never from caller input.
+async function getSessionUser(providedId, supabase) {
+  const user = await getApprovedAffiliate(supabase);
+  if (!user) return null;
+
   if (
     providedId &&
     providedId !== 'CURRENT_USER_ID' &&
     providedId !== 'null' &&
-    providedId !== 'undefined'
+    providedId !== 'undefined' &&
+    providedId !== user.id
   ) {
-    return providedId;
+    return null;
   }
-  
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  return user?.id || null;
+
+  return user;
+}
+
+async function getUserId(providedId) {
+  const user = await getSessionUser(providedId, await createClient());
+  return user?.id ?? null;
 }
 
 /* ==========================================================================
@@ -24,34 +32,23 @@ async function getUserId(providedId) {
    ========================================================================== */
 export async function fetchAffiliateDashboardData(affiliateId) {
   try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return null;
-
     const supabase = await createClient();
+    const user = await getSessionUser(affiliateId, supabase);
+    if (!user) return null;
 
-    const [profileRes, linksRes, commsRes] = await Promise.all([
-      supabase.from('affiliates').select('*').eq('id', activeId).single(),
-      supabase.from('affiliate_links').select('*').eq('affiliate_id', activeId),
-      supabase.from('commissions').select('*, orders(*)').eq('affiliate_id', activeId)
+    const [profile, referrals, commissions, analytics] = await Promise.all([
+      supabase.from('affiliates').select('id, rank').eq('id', user.id).single(),
+      supabase.from('affiliates').select('id', { head: true, count: 'exact' }).eq('parent_id', user.id),
+      readOwnedHistory(supabase, 'commissions', user.id, 5),
+      readLinkAnalytics(supabase, user.id)
     ]);
-
-    const formattedEntries = (commsRes.data || []).map(c => ({
-      amount: Number(c.amount) || 0,
-      orderCompletedAt: c.created_at,
-      isRefunded: c.orders?.status === 'refunded'
-    }));
-
-    const payoutStatus = splitPendingVsApproved(formattedEntries, 14);
-
+    if (profile.error || profile.data?.id !== user.id) return null;
     return {
-      profile: profileRes.data || { name: 'Affiliate Partner', rank: 'BASIC' },
-      links: linksRes.data || [],
-      commissions: commsRes.data || [],
-      stats: {
-        pendingBalance: payoutStatus.pendingTotal,
-        approvedBalance: payoutStatus.approvedTotal,
-        totalEarned: payoutStatus.pendingTotal + payoutStatus.approvedTotal
-      }
+      profile: profile.data,
+      directReferralsCount: referrals.error ? null : referrals.count,
+      commissions,
+      totalClicks: analytics?.totalClicks ?? null,
+      attributionDays: 365
     };
   } catch (err) {
     console.error('fetchAffiliateDashboardData Error:', err);
@@ -64,197 +61,273 @@ export async function fetchAffiliateDashboardData(affiliateId) {
    ========================================================================== */
 export async function fetchAffiliateProfile(affiliateId) {
   try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return null;
-
     const supabase = await createClient();
+    const user = await getSessionUser(affiliateId, supabase);
+    if (!user) return null;
+
     const { data, error } = await supabase
       .from('affiliates')
-      .select('*')
-      .eq('id', activeId)
+      .select('id, full_name, phone, country, address, preferred_payout_method')
+      .eq('id', user.id)
       .single();
 
-    if (error) throw error;
-    return data;
-  } catch (err) {
-    console.error('fetchAffiliateProfile Error:', err);
+    if (error || !data) return null;
+    return data.id === user.id ? { ...data, email: user.email ?? '' } : null;
+  } catch {
     return null;
   }
 }
 
 export async function updateAffiliateProfile(affiliateId, updateData) {
   try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return { success: false, error: 'User not authenticated' };
-
     const supabase = await createClient();
-    const { error } = await supabase
-      .from('affiliates')
-      .update({
-        full_name: updateData.fullName,
-        phone: updateData.phone,
-        country: updateData.country,
-        address: updateData.address,
-        preferred_payout_method: updateData.preferredPayoutMethod,
-        payout_details: updateData.payoutDetails,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', activeId);
+    const user = await getSessionUser(affiliateId, supabase);
+    if (!user) return { success: false, error: 'User not authenticated' };
 
-    if (error) return { success: false, error: error.message };
+    const fields = {
+      fullName: 'full_name', phone: 'phone',
+      country: 'country', address: 'address'
+    };
+    if (!updateData || typeof updateData !== 'object' || Array.isArray(updateData)) {
+      return { success: false, error: 'Invalid profile data' };
+    }
+    const updates = {};
+    for (const [key, value] of Object.entries(updateData)) {
+      if (!Object.hasOwn(fields, key) || typeof value !== 'string' || !value.trim()) {
+        return { success: false, error: 'Invalid or restricted profile field' };
+      }
+      updates[fields[key]] = value.trim();
+    }
+    if (!Object.keys(updates).length) {
+      return { success: false, error: 'No profile changes provided' };
+    }
+
+    const { data, error } = await supabase
+      .from('affiliates')
+      .update(updates)
+      .eq('id', user.id)
+      .select('id')
+      .single();
+
+    if (error || data?.id !== user.id) {
+      return { success: false, error: 'Unable to save affiliate profile' };
+    }
     return { success: true };
-  } catch (err) {
-    return { success: false, error: err.message };
+  } catch {
+    return { success: false, error: 'Unable to save affiliate profile' };
+  }
+}
+
+// Enable only after verifying Supabase Auth requires the current password.
+export async function changeAffiliatePassword(currentPassword, newPassword) {
+  if (process.env.AFFILIATE_PASSWORD_CHANGE_ENABLED !== 'true') {
+    return { success: false, error: 'Password changes are unavailable until security configuration is verified.' };
+  }
+  if (typeof currentPassword !== 'string' || !currentPassword ||
+      typeof newPassword !== 'string' || newPassword.length < 8 ||
+      currentPassword === newPassword) {
+    return { success: false, error: 'Enter a valid current password and a different new password of at least 8 characters.' };
+  }
+  try {
+    const supabase = await createClient();
+    const user = await getSessionUser(undefined, supabase);
+    if (!user) return { success: false, error: 'Sign in again to change your password.' };
+    const { data, error } = await supabase.auth.updateUser({
+      current_password: currentPassword, password: newPassword
+    });
+    if (error || data?.user?.id !== user.id) {
+      return { success: false, error: 'Password change failed. Check your current password or sign in again.' };
+    }
+    return { success: true };
+  } catch {
+    return { success: false, error: 'Unable to change your password.' };
   }
 }
 
 /* ==========================================================================
    3. PRODUCT CATALOG & LINK CREATION
    ========================================================================== */
-export async function fetchProducts() {
-  try {
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('products')
-      .select('*')
-      .order('created_at', { ascending: false });
+export async function fetchProducts(after = null) {
+  const result = await fetchPublicStorefront(after);
+  if (!result.success) throw new Error('Unable to load products');
+  return { products: result.products.map(({ id, name, currency, category, price }) =>
+    ({ id, title: name, currency, category, price })), next: result.next };
+}
 
-    if (error) throw error;
-    return data || [];
-  } catch (err) {
-    console.error('fetchProducts Error:', err);
-    return [];
+const linkFields = 'id, affiliate_id, product_id, sub_id, slug, url, clicks, created_at';
+const productUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+function promotionUrl(productId, affiliateId, subId) {
+  if (typeof productId !== 'string' || !productUuid.test(productId) ||
+      typeof subId !== 'string' || subId.length > 100) throw new Error('Invalid promotion');
+  const site = new URL(process.env.NEXT_PUBLIC_SITE_URL);
+  if (site.username || site.password ||
+      (site.protocol !== 'https:' && !(site.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(site.hostname)))) {
+    throw new Error('Invalid storefront configuration');
   }
+  const url = new URL(`/products/${productId}`, site.origin);
+  url.searchParams.set('ref', affiliateId);
+  if (subId.trim()) url.searchParams.set('subid', subId.trim());
+  return url.href;
+}
+
+// A stored slug is safe only when it identifies the same product.
+function referralPath(productId, slug) {
+  if (typeof productId !== 'string' || !productUuid.test(productId) || typeof slug !== 'string' || slug.length !== 78 || productId.length !== 36) return null;
+  const prefix = `prod_${productId}_`;
+  return slug.startsWith(prefix) && productUuid.test(slug.slice(prefix.length)) ? `/go/${slug}` : null;
 }
 
 export async function createAffiliateLink(affiliateId, productId, subId = '') {
   try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return { success: false, error: 'User not authenticated' };
-
     const supabase = await createClient();
-    const slug = `prod_${productId}_${Math.random().toString(36).substring(2, 7)}`;
-    const destinationUrl = `${process.env.NEXT_PUBLIC_SITE_URL || 'https://yourstore.com'}/products/${productId}?ref=${activeId}${subId ? `&subid=${subId}` : ''}`;
+    const user = await getSessionUser(affiliateId, supabase);
+    if (!user) return { success: false, error: 'User not authenticated' };
+    if (typeof productId !== 'string' || !productUuid.test(productId.toLowerCase()) ||
+        typeof subId !== 'string' || subId.length > 100 || /[\x00-\x1f\x7f]/.test(subId)) {
+      return { success: false, error: 'Invalid product or campaign tag' };
+    }
+    productId = productId.toLowerCase();
+    subId = subId.trim();
+    const published = await fetchPublicProduct(productId);
+    if (!published.success || published.product?.id !== productId) return { success: false, error: 'Product unavailable for promotion' };
 
-    const { data, error } = await supabase
-      .from('affiliate_links')
-      .insert([
-        {
-          affiliate_id: activeId,
-          product_id: productId,
-          sub_id: subId,
-          slug: slug,
-          url: destinationUrl,
-          clicks: 0
-        }
-      ])
-      .select()
-      .single();
-
-    if (error) return { success: false, url: destinationUrl, error: error.message };
-    return { success: true, link: data, url: destinationUrl };
-  } catch (err) {
-    return { success: false, error: err.message };
+    // Validate configured storefront before any write; the database owns link identity.
+    const origin = new URL(promotionUrl(productId, user.id, subId)).origin;
+    const requestId = crypto.randomUUID();
+    const slug = `prod_${productId}_${requestId}`;
+    const path = referralPath(productId, slug);
+    const { data, error } = await supabase.rpc('cp_create_affiliate_product_link', {
+      p_product_id: productId, p_sub_id: subId, p_request_id: requestId
+    });
+    if (error || !data || typeof data.id !== 'string' || data.id.length !== 36 || !productUuid.test(data.id) || data.affiliate_id !== user.id ||
+        data.product_id !== productId || data.sub_id !== subId || data.slug !== slug || data.url !== path) {
+      return { success: false, error: 'Unable to verify saved affiliate link' };
+    }
+    const url = new URL(path, origin).href;
+    return { success: true, link: { ...data, url, ...linkWindow(data.created_at, true) }, url };
+  } catch {
+    return { success: false, error: 'Unable to create affiliate link' };
   }
 }
 
 /* ==========================================================================
    4. AFFILIATE LINKS MANAGEMENT
    ========================================================================== */
-export async function fetchAffiliateLinks(affiliateId) {
-  try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return [];
-
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('affiliate_links')
-      .select('*, products(title, price)')
-      .eq('affiliate_id', activeId)
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    return data || [];
-  } catch (err) {
-    console.error('fetchAffiliateLinks Error:', err);
-    return [];
+// A date window is not proof that tracking or purchase attribution is active.
+function linkWindow(createdAt, canonical, now = Date.now()) {
+  const created = typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
+  if (!canonical || !Number.isFinite(created) || created > now) {
+    return { expiresAt: null, windowStatus: 'unverified' };
   }
+  const expiry = created + 365 * 86400000;
+  if (!Number.isFinite(new Date(expiry).getTime())) return { expiresAt: null, windowStatus: 'unverified' };
+  return { expiresAt: new Date(expiry).toISOString(), windowStatus: now >= expiry ? 'expired' : 'within_window' };
+}
+
+export async function fetchAffiliateLinks(affiliateId) {
+  const supabase = await createClient();
+  const user = await getSessionUser(affiliateId, supabase);
+  if (!user) throw new Error('Unauthorized');
+  const { data, error } = await supabase.from('affiliate_links')
+    .select(`${linkFields}, products(title, price)`)
+    .eq('affiliate_id', user.id).order('created_at', { ascending: false });
+  if (error || !Array.isArray(data) || data.some(row => row?.affiliate_id !== user.id)) {
+    throw new Error('Unable to load affiliate links');
+  }
+  return data.map(row => {
+    let url = '';
+    try {
+      const expected = promotionUrl(row.product_id, user.id, row.sub_id ?? '');
+      const path = referralPath(row.product_id, row.slug);
+      if (path && (row.url === path || row.url === expected)) {
+        url = new URL(path, new URL(expected).origin).href;
+      } else if (row.url === expected) {
+        url = expected; // Preserve valid legacy direct links without inventing attribution.
+      }
+    } catch { /* Invalid legacy links remain visible but cannot be copied. */ }
+    return { ...row, url, ...linkWindow(row.created_at, Boolean(url && referralPath(row.product_id, row.slug) && new URL(url).pathname === referralPath(row.product_id, row.slug))) };
+  });
 }
 
 /* ==========================================================================
    5. DIRECT REFERRALS & REFERRAL TREE
    ========================================================================== */
 export async function fetchDirectReferrals(affiliateId) {
-  try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return [];
-
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('affiliates')
-      .select('id, full_name, email, rank, created_at')
-      .eq('parent_id', activeId)
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    return data || [];
-  } catch (err) {
-    console.error('fetchDirectReferrals Error:', err);
-    return [];
+  const supabase = await createClient();
+  const user = await getSessionUser(affiliateId, supabase);
+  if (!user) throw new Error('Unauthorized');
+  const { data, error } = await supabase.from('affiliates')
+    .select('id, full_name, rank, created_at, parent_id')
+    .eq('parent_id', user.id).order('created_at', { ascending: false });
+  if (error || !Array.isArray(data) || !validDirectRows(data, user.id)) {
+    throw new Error('Unable to load direct referrals');
   }
+  return data.map(({ id, full_name, rank, created_at }) => ({ id, full_name, rank, created_at }));
+}
+
+function validDirectRows(rows, parentId) {
+  const seen = new Set([parentId]);
+  for (const row of rows) {
+    if (!row || typeof row.id !== 'string' || !row.id || seen.has(row.id) || row.parent_id !== parentId) return false;
+    seen.add(row.id);
+  }
+  return true;
 }
 
 export async function fetchReferralTree(affiliateId) {
   try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return null;
-
     const supabase = await createClient();
+    const user = await getSessionUser(affiliateId, supabase);
+    if (!user) return null;
+    const activeId = user.id;
 
-    const { data: rootProfile } = await supabase
-      .from('affiliates')
-      .select('id, full_name, rank, sales_volume')
-      .eq('id', activeId)
-      .single();
+    const [root, directs] = await Promise.all([
+      supabase.from('affiliates').select('id, full_name, rank, sales_volume').eq('id', activeId).single(),
+      supabase.from('affiliates').select('id, full_name, created_at, sales_volume, parent_id').eq('parent_id', activeId)
+    ]);
+    if (root.error || root.data?.id !== activeId || directs.error || !Array.isArray(directs.data) || !validDirectRows(directs.data, activeId)) return null;
 
-    const { data: level1 } = await supabase
-      .from('affiliates')
-      .select('id, full_name, rank, created_at, sales_volume, parent_id')
-      .eq('parent_id', activeId);
-
-    const level1Ids = (level1 || []).map(u => u.id);
-
-    let level2 = [];
-    if (level1Ids.length > 0) {
-      const { data: l2Data } = await supabase
-        .from('affiliates')
-        .select('id, full_name, rank, created_at, sales_volume, parent_id')
-        .in('parent_id', level1Ids);
-      level2 = l2Data || [];
+    const seen = new Set([activeId]);
+    for (const child of directs.data) {
+      if (!child.id || seen.has(child.id)) return null;
+      seen.add(child.id);
     }
+    const directIds = directs.data.map(child => child.id);
+    const grouped = new Map(directIds.map(id => [id, []]));
 
-    const buildChildren = (parentId, roleName, commRate) => {
-      const childrenList = parentId === activeId ? (level1 || []) : level2.filter(child => child.parent_id === parentId);
+    const makeNode = (child, role, children = []) => ({
+      id: child.id,
+      name: child.full_name || 'Partner',
+      role,
+      joined: child.created_at && Number.isFinite(Date.parse(child.created_at))
+        ? new Date(child.created_at).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
+        : null,
+      commissionRate: null,
+      salesVolume: child.sales_volume ?? null,
+      avatar: child.full_name ? child.full_name.slice(0, 2).toUpperCase() : 'AF',
+      children
+    });
 
-      return childrenList.map(child => ({
-        id: child.id,
-        name: child.full_name || 'Partner',
-        role: roleName,
-        joined: new Date(child.created_at).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-        commissionRate: commRate,
-        salesVolume: `$${(child.sales_volume || 0).toLocaleString()}`,
-        avatar: child.full_name ? child.full_name.slice(0, 2).toUpperCase() : 'AF',
-        children: parentId === activeId ? buildChildren(child.id, 'Tier 2 Sub-Partner', '0.5% Override') : []
-      }));
-    };
+    if (directIds.length) {
+      const { data, error } = await supabase.from('affiliates')
+        .select('id, full_name, created_at, sales_volume, parent_id')
+        .in('parent_id', directIds);
+      if (error || !Array.isArray(data)) return null;
+      for (const child of data) {
+        if (!child.id || seen.has(child.id) || !grouped.has(child.parent_id)) return null;
+        seen.add(child.id);
+        grouped.get(child.parent_id).push(makeNode(child, 'Tier 2 Sub-Partner'));
+      }
+    }
 
     return {
       id: 'node-root',
-      name: rootProfile?.full_name || 'You',
-      role: rootProfile?.rank || 'Master Partner',
-      salesVolume: `$${(rootProfile?.sales_volume || 0).toLocaleString()}`,
+      name: root.data.full_name || 'You',
+      role: root.data.rank || 'Rank unavailable',
+      salesVolume: root.data.sales_volume ?? null,
       avatar: 'YOU',
-      children: buildChildren(activeId, 'Tier 1 Partner', '1% Override')
+      children: directs.data.map(child => makeNode(child, 'Tier 1 Partner', grouped.get(child.id)))
     };
   } catch (err) {
     console.error('fetchReferralTree Error:', err);
@@ -265,24 +338,29 @@ export async function fetchReferralTree(affiliateId) {
 /* ==========================================================================
    6. COMMISSIONS, PAYOUTS & ANALYTICS
    ========================================================================== */
+// Only session-owned, bounded legacy records; never infer ledger balances from them.
+async function readOwnedHistory(supabase, table, affiliateId, limit) {
+  const fields = table === 'commissions' ? 'id, affiliate_id, order_id, amount, status, created_at'
+    : 'id, affiliate_id, method, amount, status, created_at';
+  const { data, error } = await supabase.from(table).select(fields)
+    .eq('affiliate_id', affiliateId).order('created_at', { ascending: false, nullsFirst: false })
+    .order('id', { ascending: false }).limit(limit);
+  const seen = new Set();
+  if (error || !Array.isArray(data) || data.length > limit || data.some(row => {
+    if (!row || row.affiliate_id !== affiliateId || typeof row.id !== 'string' || !row.id || seen.has(row.id)) return true;
+    seen.add(row.id);
+    return false;
+  })) throw new Error('Unable to load financial records');
+  return data.map(({ id, order_id, method, amount, status, created_at }) => table === 'commissions'
+    ? { id, order_id, amount, status, created_at }
+    : { id, method, amount, status, created_at });
+}
+
 export async function fetchCommissionsLog(affiliateId) {
-  try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return [];
-
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('commissions')
-      .select('*, products(title)')
-      .eq('affiliate_id', activeId)
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    return data || [];
-  } catch (err) {
-    console.error('fetchCommissionsLog Error:', err);
-    return [];
-  }
+  const supabase = await createClient();
+  const user = await getSessionUser(affiliateId, supabase);
+  if (!user) throw new Error('Authentication required');
+  return readOwnedHistory(supabase, 'commissions', user.id, 100);
 }
 
 export async function fetchCommissionsHistory(affiliateId) {
@@ -290,72 +368,38 @@ export async function fetchCommissionsHistory(affiliateId) {
 }
 
 export async function fetchPayoutHistory(affiliateId) {
-  try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return [];
-
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('payouts')
-      .select('*')
-      .eq('affiliate_id', activeId)
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    return data || [];
-  } catch (err) {
-    console.error('fetchPayoutHistory Error:', err);
-    return [];
-  }
+  const supabase = await createClient();
+  const user = await getSessionUser(affiliateId, supabase);
+  if (!user) throw new Error('Unauthorized');
+  return readOwnedHistory(supabase, 'payouts', user.id, 100);
 }
 
 export async function requestPayout(affiliateId, amount, method, details) {
   try {
     const activeId = await getUserId(affiliateId);
-    if (!activeId) return { success: false, error: 'User not authenticated' };
+    if (!activeId) return { success: false, error: 'User not authenticated or authorized' };
 
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('payouts')
-      .insert([
-        {
-          affiliate_id: activeId,
-          amount: amount,
-          status: 'PENDING',
-          created_at: new Date().toISOString()
-        }
-      ])
-      .select()
-      .single();
-
-    if (error) return { success: false, error: error.message };
-    return { success: true, payout: data };
+    // Keep payouts disabled until verified balance, KYC and settlement controls exist.
+    return { success: false, error: 'Payout requests are temporarily unavailable pending verification of payout controls.' };
   } catch (err) {
     return { success: false, error: err.message };
   }
 }
 
-export async function fetchAnalyticsData(affiliateId) {
-  try {
-    const activeId = await getUserId(affiliateId);
-    if (!activeId) return null;
-
-    const supabase = await createClient();
-    const [linksRes, commsRes] = await Promise.all([
-      supabase.from('affiliate_links').select('*').eq('affiliate_id', activeId),
-      supabase.from('commissions').select('*').eq('affiliate_id', activeId)
-    ]);
-
-    const totalClicks = (linksRes.data || []).reduce((acc, item) => acc + (item.clicks || 0), 0);
-    const totalCommissions = (commsRes.data || []).reduce((acc, item) => acc + (Number(item.amount) || 0), 0);
-
-    return {
-      totalClicks,
-      totalCommissions,
-      linksCount: linksRes.data?.length || 0
-    };
-  } catch (err) {
-    console.error('fetchAnalyticsData Error:', err);
-    return null;
+async function readLinkAnalytics(supabase, affiliateId) {
+  const { data, count, error } = await supabase.from('affiliate_links')
+    .select('affiliate_id, clicks', { count: 'exact' }).eq('affiliate_id', affiliateId);
+  if (error || !Array.isArray(data) || !Number.isSafeInteger(count) || count < 0 || data.some(row => row?.affiliate_id !== affiliateId)) return null;
+  let totalClicks = 0;
+  for (const row of data) {
+    if (!Number.isSafeInteger(row.clicks) || row.clicks < 0) return { totalClicks: null, linksCount: count };
+    totalClicks += row.clicks;
   }
+  return { totalClicks: data.length === count && Number.isSafeInteger(totalClicks) ? totalClicks : null, linksCount: count };
+}
+
+export async function fetchAnalyticsData(affiliateId) {
+  const supabase = await createClient();
+  const user = await getSessionUser(affiliateId, supabase);
+  return user ? readLinkAnalytics(supabase, user.id) : null;
 }

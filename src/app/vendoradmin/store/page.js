@@ -16,6 +16,7 @@ import {
   Mail,
   MapPin
 } from 'lucide-react';
+import { getStoreSettings, saveStoreSettings } from '@/actions/vendorOperationsActions';
 import { useVendor } from '@/context/VendorContext';
 
 const MARKET_OPTIONS = [
@@ -31,11 +32,18 @@ const MARKET_OPTIONS = [
 ];
 
 export default function StoreSettingsPage() {
-  const { vendorData, updateStoreSettings, uploadAvatar, isLoadingVendor } = useVendor();
+  const { vendorData, loading: isLoadingVendor, error: vendorError } = useVendor();
 
   const [toast, setToast] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isUploading, setIsUploading] = useState({ logo: false, banner: false, favicon: false });
+  const [revision, setRevision] = useState(null);
+  const [storeError, setStoreError] = useState(null);
+  const [storeLoading, setStoreLoading] = useState(true);
+  const [reload, setReload] = useState(0);
+  const isUploading = { logo: false, banner: false, favicon: false };
+  const saving = useRef(false);
+  const toastTimer = useRef(null);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const logoInputRef = useRef(null);
   const bannerInputRef = useRef(null);
@@ -43,7 +51,8 @@ export default function StoreSettingsPage() {
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
   };
 
   const [settings, setSettings] = useState({
@@ -79,107 +88,45 @@ export default function StoreSettingsPage() {
     physicalAddress: '',
   });
 
-  // Database se dynamic data load karna jab vendor page open kare
+  function applyStore(record) {
+    setRevision(record.revision);
+    setSettings(prev => ({...prev, storeName:record.display_name, tagline:record.tagline, description:record.description, supportEmail:record.support_email, supportPhone:record.support_phone}));
+  }
   useEffect(() => {
-    if (vendorData) {
-      setSettings((prev) => ({
-        ...prev,
-        storeName: vendorData.storeName || vendorData.name || '',
-        slug: vendorData.slug || '',
-        tagline: vendorData.tagline || '',
-        description: vendorData.description || '',
-        logoUrl: vendorData.logoUrl || vendorData.avatarUrl || '',
-        coverBannerUrl: vendorData.coverBannerUrl || '',
-        faviconUrl: vendorData.faviconUrl || '',
-        supportEmail: vendorData.supportEmail || vendorData.email || '',
-        supportPhone: vendorData.supportPhone || '',
-        whatsappNumber: vendorData.whatsappNumber || '',
-        businessHours: vendorData.businessHours || prev.businessHours,
-        physicalAddress: vendorData.physicalAddress || vendorData.address || '',
-        primaryColor: vendorData.primaryColor || prev.primaryColor,
-        accentColor: vendorData.accentColor || prev.accentColor,
-        storeTheme: vendorData.storeTheme || prev.storeTheme,
-        cardStyle: vendorData.cardStyle || prev.cardStyle,
-        primaryMarket: vendorData.primaryMarket || prev.primaryMarket,
-        primaryCurrency: vendorData.primaryCurrency || prev.primaryCurrency,
-        defaultLanguage: vendorData.defaultLanguage || prev.defaultLanguage,
-        timezone: vendorData.timezone || prev.timezone,
-        warehouseOrigin: vendorData.warehouseOrigin || prev.warehouseOrigin,
-        taxNumber: vendorData.taxNumber || '',
-        availableMarkets: vendorData.availableMarkets || prev.availableMarkets,
-        ...(vendorData.settingsJson || {}),
-      }));
-    }
-  }, [vendorData]);
+    if (!vendorData?.id) return;
+    let active = true;
+    setStoreLoading(true); setRevision(null); setStoreError(null);
+    setSettings(prev => ({...prev, slug:vendorData.slug || ''}));
+    getStoreSettings().then(result => {
+      if (!active) return;
+      if (!result.success) setStoreError(result.error);
+      else applyStore(result.settings);
+    }).catch(() => { if(active) setStoreError('Could not load store settings.'); }).finally(() => { if(active) setStoreLoading(false); });
+    return () => { active = false; };
+  }, [vendorData?.id, vendorData?.slug, reload]);
 
   const handleChange = (field, value) => {
     setSettings((prev) => ({ ...prev, [field]: value }));
   };
 
-  const toggleMarket = (market) => {
-    setSettings((prev) => {
-      const exists = prev.availableMarkets.includes(market);
-      return {
-        ...prev,
-        availableMarkets: exists
-          ? prev.availableMarkets.filter((m) => m !== market)
-          : [...prev.availableMarkets, market],
-      };
-    });
+  const handleImageUpload = (e) => {
+    e.target.value = '';
+    notify('Image upload requires verified vendor asset storage.', 'error');
   };
-
-  // Real-time Image Upload & Storage Integration
-  const handleImageUpload = async (e, field) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    // Instant Local Preview
-    const localPreview = URL.createObjectURL(file);
-    const targetKey = field === 'logo' ? 'logoUrl' : field === 'banner' ? 'coverBannerUrl' : 'faviconUrl';
-    handleChange(targetKey, localPreview);
-
-    setIsUploading((prev) => ({ ...prev, [field]: true }));
-
-    try {
-      // Storage upload call
-      const { url, error } = await uploadAvatar(file, field);
-
-      if (error || !url) {
-        notify(`Failed to upload ${field}`, 'error');
-      } else {
-        handleChange(targetKey, url);
-        notify(`${field.charAt(0).toUpperCase() + field.slice(1)} uploaded successfully!`);
-      }
-    } catch (err) {
-      notify(`Upload failed: ${err.message}`, 'error');
-    } finally {
-      setIsUploading((prev) => ({ ...prev, [field]: false }));
-      e.target.value = '';
-    }
-  };
-
-  // Database Form Submit Handler
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving.current || !vendorData || revision === null || storeLoading) return;
+    saving.current = true;
     setIsSaving(true);
-
     try {
-      const payload = { ...settings };
-      const { error } = await updateStoreSettings(payload);
-
-      if (error) {
-        notify('Failed to save settings to Database.', 'error');
-      } else {
-        notify('Store settings saved to Database successfully!');
-      }
-    } catch (err) {
-      notify('Database connection error.', 'error');
-    } finally {
-      setIsSaving(false);
-    }
+      const result = await saveStoreSettings({revision, display_name:settings.storeName, tagline:settings.tagline, description:settings.description, support_email:settings.supportEmail, support_phone:settings.supportPhone});
+      if (!result?.success) { setRevision(null); setStoreError(result?.error || 'Save not confirmed. Reload before retrying.'); notify(result?.error || 'Save not confirmed.', 'error'); }
+      else { applyStore(result.settings); notify('Store settings saved.'); }
+    } catch { setRevision(null); setStoreError('Save not confirmed. Reload before retrying.'); notify('Save not confirmed.', 'error'); }
+    finally { saving.current = false; setIsSaving(false); }
   };
 
-  if (isLoadingVendor) {
+  if (isLoadingVendor || (vendorData && storeLoading)) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px]">
         <Loader2 className="w-8 h-8 text-blue-600 animate-spin mb-2" />
@@ -187,6 +134,10 @@ export default function StoreSettingsPage() {
       </div>
     );
   }
+
+  if (!vendorData) return <p role="alert" className="p-4 text-sm text-red-700">{vendorError?.message || "Could not load vendor settings."}</p>;
+
+  if (storeError || revision === null) return <div className="p-4 space-y-3"><p role="alert" className="text-sm text-red-700">{storeError || 'Store settings unavailable.'}</p><button type="button" className="border rounded-lg px-3 py-2" onClick={()=>setReload(n=>n+1)}>Reload store settings</button></div>;
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-16 relative">
@@ -200,7 +151,7 @@ export default function StoreSettingsPage() {
         </div>
       )}
 
-      {/* Top Header */}
+      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Display name, tagline, description and public support contacts are saved together. Other controls are previews only; branding assets, localization and verified business identity are not changed.</p>
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Store Settings & Branding</h1>
@@ -213,7 +164,7 @@ export default function StoreSettingsPage() {
           className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-2.5 rounded-xl text-sm flex items-center gap-2 shadow-lg shadow-blue-600/20 transition-all disabled:opacity-50"
         >
           {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          Save Settings
+          Save Store Name
         </button>
       </div>
 
@@ -231,7 +182,7 @@ export default function StoreSettingsPage() {
             <div className="md:col-span-2 space-y-2">
               <label className="block text-xs font-bold text-slate-700">Store Cover Banner</label>
               <div 
-                onClick={() => bannerInputRef.current?.click()}
+                onClick={() => notify("Image upload is unavailable.", "error")}
                 className="h-36 border-2 border-dashed border-slate-200 hover:border-blue-500 rounded-xl flex flex-col items-center justify-center bg-slate-50 hover:bg-blue-50/30 transition-all cursor-pointer relative overflow-hidden group"
               >
                 {settings.coverBannerUrl ? (
@@ -249,14 +200,14 @@ export default function StoreSettingsPage() {
                   </div>
                 )}
               </div>
-              <input ref={bannerInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'banner')} />
+              <input ref={bannerInputRef} type="file" accept="image/*" disabled className="hidden" onChange={(e) => handleImageUpload(e, 'banner')} />
             </div>
 
             {/* Store Logo */}
             <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-700">Store Logo</label>
               <div 
-                onClick={() => logoInputRef.current?.click()}
+                onClick={() => notify("Image upload is unavailable.", "error")}
                 className="h-36 border-2 border-dashed border-slate-200 hover:border-blue-500 rounded-xl flex flex-col items-center justify-center bg-slate-50 hover:bg-blue-50/30 transition-all cursor-pointer relative overflow-hidden p-4 text-center"
               >
                 {settings.logoUrl ? (
@@ -276,7 +227,7 @@ export default function StoreSettingsPage() {
                   </div>
                 )}
               </div>
-              <input ref={logoInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'logo')} />
+              <input ref={logoInputRef} type="file" accept="image/*" disabled className="hidden" onChange={(e) => handleImageUpload(e, 'logo')} />
             </div>
           </div>
 
@@ -286,6 +237,7 @@ export default function StoreSettingsPage() {
               <input
                 type="text"
                 value={settings.storeName}
+                 disabled={isSaving}
                 onChange={(e) => handleChange('storeName', e.target.value)}
                 placeholder="Criticpick Official Store"
                 className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none"
@@ -299,6 +251,7 @@ export default function StoreSettingsPage() {
                 <input
                   type="text"
                   value={settings.slug}
+                  disabled
                   onChange={(e) => handleChange('slug', e.target.value)}
                   placeholder="criticpick-official"
                   className="w-full px-3 py-2 outline-none"
@@ -312,6 +265,7 @@ export default function StoreSettingsPage() {
             <input
               type="text"
               value={settings.tagline}
+                  disabled={isSaving}
               onChange={(e) => handleChange('tagline', e.target.value)}
               placeholder="Premium Beauty & Personal Care Products"
               className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none"
@@ -323,6 +277,7 @@ export default function StoreSettingsPage() {
             <textarea
               rows={3}
               value={settings.description}
+                  disabled={isSaving}
               onChange={(e) => handleChange('description', e.target.value)}
               placeholder="Tell your customers about your brand story, mission, and products..."
               className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none"
@@ -341,13 +296,13 @@ export default function StoreSettingsPage() {
               )}
               <button
                 type="button"
-                onClick={() => faviconInputRef.current?.click()}
+                onClick={() => notify("Image upload is unavailable.", "error")}
                 className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"
               >
                 {isUploading.favicon ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                 Upload Favicon
               </button>
-              <input ref={faviconInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'favicon')} />
+              <input ref={faviconInputRef} type="file" accept="image/*" disabled className="hidden" onChange={(e) => handleImageUpload(e, 'favicon')} />
             </div>
           </div>
         </div>
@@ -366,12 +321,14 @@ export default function StoreSettingsPage() {
                 <input
                   type="color"
                   value={settings.primaryColor}
+                  disabled
                   onChange={(e) => handleChange('primaryColor', e.target.value)}
                   className="w-8 h-8 rounded-lg cursor-pointer border-0"
                 />
                 <input
                   type="text"
                   value={settings.primaryColor}
+                  disabled
                   onChange={(e) => handleChange('primaryColor', e.target.value)}
                   className="w-full text-xs font-mono text-slate-700 outline-none uppercase"
                 />
@@ -384,12 +341,14 @@ export default function StoreSettingsPage() {
                 <input
                   type="color"
                   value={settings.accentColor}
+                  disabled
                   onChange={(e) => handleChange('accentColor', e.target.value)}
                   className="w-8 h-8 rounded-lg cursor-pointer border-0"
                 />
                 <input
                   type="text"
                   value={settings.accentColor}
+                  disabled
                   onChange={(e) => handleChange('accentColor', e.target.value)}
                   className="w-full text-xs font-mono text-slate-700 outline-none uppercase"
                 />
@@ -400,6 +359,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Store Theme</label>
               <select
                 value={settings.storeTheme}
+                  disabled
                 onChange={(e) => handleChange('storeTheme', e.target.value)}
                 className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -413,6 +373,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Product Card Style</label>
               <select
                 value={settings.cardStyle}
+                  disabled
                 onChange={(e) => handleChange('cardStyle', e.target.value)}
                 className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -437,6 +398,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Primary Market</label>
               <select
                 value={settings.primaryMarket}
+                  disabled
                 onChange={(e) => handleChange('primaryMarket', e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -450,6 +412,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Primary Currency</label>
               <select
                 value={settings.primaryCurrency}
+                  disabled
                 onChange={(e) => handleChange('primaryCurrency', e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -465,6 +428,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Default Language</label>
               <select
                 value={settings.defaultLanguage}
+                  disabled
                 onChange={(e) => handleChange('defaultLanguage', e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -478,6 +442,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Timezone</label>
               <select
                 value={settings.timezone}
+                  disabled
                 onChange={(e) => handleChange('timezone', e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -493,6 +458,7 @@ export default function StoreSettingsPage() {
               <input
                 type="text"
                 value={settings.warehouseOrigin}
+                  disabled
                 onChange={(e) => handleChange('warehouseOrigin', e.target.value)}
                 placeholder="e.g. Lahore, Pakistan"
                 className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -504,6 +470,7 @@ export default function StoreSettingsPage() {
               <input
                 type="text"
                 value={settings.taxNumber}
+                  disabled
                 onChange={(e) => handleChange('taxNumber', e.target.value)}
                 placeholder="e.g. STRN-9021-X"
                 className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -520,7 +487,7 @@ export default function StoreSettingsPage() {
                 return (
                   <label
                     key={market}
-                    onClick={() => toggleMarket(market)}
+                    aria-disabled="true"
                     className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all select-none ${
                       checked
                         ? 'bg-blue-50 border-blue-500 text-blue-700'
@@ -553,6 +520,7 @@ export default function StoreSettingsPage() {
                 <input
                   type="email"
                   value={settings.supportEmail}
+                  disabled={isSaving}
                   onChange={(e) => handleChange('supportEmail', e.target.value)}
                   placeholder="support@yourbrand.com"
                   className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -567,6 +535,7 @@ export default function StoreSettingsPage() {
                 <input
                   type="text"
                   value={settings.supportPhone}
+                  disabled={isSaving}
                   onChange={(e) => handleChange('supportPhone', e.target.value)}
                   placeholder="+92 300 1234567"
                   className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -581,6 +550,7 @@ export default function StoreSettingsPage() {
                 <input
                   type="text"
                   value={settings.whatsappNumber}
+                  disabled
                   onChange={(e) => handleChange('whatsappNumber', e.target.value)}
                   placeholder="+92 300 1234567"
                   className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -595,6 +565,7 @@ export default function StoreSettingsPage() {
                 <input
                   type="text"
                   value={settings.businessHours}
+                  disabled
                   onChange={(e) => handleChange('businessHours', e.target.value)}
                   placeholder="Mon - Sat: 9:00 AM - 6:00 PM"
                   className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -610,6 +581,7 @@ export default function StoreSettingsPage() {
               <textarea
                 rows={2}
                 value={settings.physicalAddress}
+                  disabled
                 onChange={(e) => handleChange('physicalAddress', e.target.value)}
                 placeholder="Suite 402, Business Center, Main Boulevard, Lahore, Pakistan"
                 className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -626,7 +598,7 @@ export default function StoreSettingsPage() {
             className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-8 py-3 rounded-xl text-sm flex items-center gap-2 shadow-xl shadow-blue-600/20 transition-all disabled:opacity-50"
           >
             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            Save All Settings
+            Save Store Name
           </button>
         </div>
 

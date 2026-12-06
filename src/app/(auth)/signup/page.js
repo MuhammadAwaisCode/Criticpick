@@ -166,7 +166,7 @@ export default function GenericSignUp() {
   const avatarLetter = (form.email || '').trim().charAt(0).toUpperCase() || '?';
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-screen flex items-center justify-center px-4 py-10">
+    <div className="bg-stone-50 min-h-screen flex items-center justify-center px-4 py-10">
       <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-2xl w-full max-w-sm sm:max-w-md border border-purple-200">
         
         {/* Avatar Section */}

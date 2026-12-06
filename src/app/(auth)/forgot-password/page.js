@@ -104,10 +104,10 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
+    <div className="bg-stone-50 min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
       
       {/* Compact Card Container */}
-      <div className="bg-white p-6 rounded-2xl shadow-xl w-full max-w-[380px] border border-purple-200 my-4">
+      <div className="bg-white p-5 sm:p-7 rounded-lg shadow-sm w-full max-w-md border border-stone-200 my-4">
         
         {/* Top Icon Header */}
         <div className="flex flex-col items-center mb-2">
@@ -142,7 +142,7 @@ export default function ForgotPasswordPage() {
         {step === 1 && (
           <form onSubmit={handleSendOtp} noValidate>
             <div className="mb-4">
-              <label htmlFor="email" className="block text-[11px] font-semibold text-purple-900 mb-1">
+              <label htmlFor="email" className="block text-xs font-semibold text-purple-900 mb-1">
                 Email Address
               </label>
               <div className="relative">
@@ -159,7 +159,7 @@ export default function ForgotPasswordPage() {
                   }}
                   placeholder="name@example.com"
                   disabled={isSubmitting}
-                  className="w-full pl-9 pr-3 py-2 text-xs border border-purple-200 rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50"
+                  className="w-full pl-9 pr-3 py-2 text-base border border-stone-300 rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50"
                 />
               </div>
             </div>
@@ -188,7 +188,7 @@ export default function ForgotPasswordPage() {
         {step === 2 && (
           <form onSubmit={handleVerifyOtp} noValidate>
             <div className="mb-4">
-              <label htmlFor="otp" className="block text-[11px] font-semibold text-purple-900 mb-1 text-center">
+              <label htmlFor="otp" className="block text-xs font-semibold text-purple-900 mb-1 text-center">
                 6-Digit OTP Code
               </label>
               <input
@@ -235,7 +235,7 @@ export default function ForgotPasswordPage() {
                   type="button"
                   onClick={handleSendOtp}
                   disabled={isSubmitting}
-                  className="text-[11px] font-semibold text-purple-700 hover:text-purple-950 hover:underline flex items-center gap-1 transition"
+                  className="text-xs font-semibold text-purple-700 hover:text-purple-950 hover:underline flex items-center gap-1 transition"
                 >
                   <RefreshCw className="w-3 h-3" />
                   <span>Resend OTP Code</span>
@@ -261,7 +261,7 @@ export default function ForgotPasswordPage() {
         <div className="mt-5 pt-3 border-t border-purple-100 text-center">
           <Link 
             href="/signin" 
-            className="text-[11px] font-semibold text-purple-800 hover:text-purple-950 hover:underline inline-flex items-center gap-1.5 transition"
+            className="text-xs font-semibold text-purple-800 hover:text-purple-950 hover:underline inline-flex items-center gap-1.5 transition"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Login</span>

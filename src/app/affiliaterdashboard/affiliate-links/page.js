@@ -13,6 +13,37 @@ import {
 } from 'lucide-react';
 import { fetchAffiliateLinks, createAffiliateLink } from '@/actions/affiliateActions';
 
+function validHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+      ? url.href
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+function formatLink(item) {
+  const affiliateUrl = validHttpUrl(item.url);
+  return {
+    id: item.id,
+    title: item.products?.title || 'Custom Affiliate Link',
+    originalUrl: affiliateUrl && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.product_id ?? '')
+      ? new URL(`/products/${item.product_id}`, affiliateUrl).href : '',
+    affiliateUrl,
+    clicks: Number.isSafeInteger(item.clicks) && item.clicks >= 0 ? item.clicks : '—',
+    validity: item.windowStatus === 'expired' ? 'Expired by date' : item.windowStatus === 'within_window' ? 'Within 365-day window' : 'Expiry unverified',
+    expires: item.expiresAt ? new Date(item.expiresAt).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: '2-digit', year: 'numeric' }) : null,
+    sales: 'Not verified',
+    date: item.created_at && Number.isFinite(Date.parse(item.created_at)) ? new Date(item.created_at).toLocaleDateString('en-US', {
+      month: 'short',
+      day: '2-digit',
+      year: 'numeric'
+    }) : '—'
+  };
+}
+
 export default function AffiliateLinksPage() {
   const [targetUrl, setTargetUrl] = useState('');
   const [generatedLink, setGeneratedLink] = useState('');
@@ -20,6 +51,7 @@ export default function AffiliateLinksPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [savedLinks, setSavedLinks] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const affiliateId = 'CURRENT_USER_ID'; // Handled safely inside Server Actions
@@ -28,25 +60,14 @@ export default function AffiliateLinksPage() {
   useEffect(() => {
     async function loadLinks() {
       setLoading(true);
-      const data = await fetchAffiliateLinks(affiliateId);
-      
-      // Transform DB response to match component state structure
-      const formattedData = data.map((item) => ({
-        id: item.id,
-        title: item.products?.title || 'Custom Affiliate Link',
-        originalUrl: item.target_url ? item.target_url.split('?')[0] : 'https://yourstore.com',
-        affiliateUrl: item.target_url,
-        clicks: item.clicks || 0,
-        sales: 0, // Calculated dynamically from orders/commissions
-        date: new Date(item.created_at).toLocaleDateString('en-US', {
-          month: 'short',
-          day: '2-digit',
-          year: 'numeric'
-        })
-      }));
-
-      setSavedLinks(formattedData);
-      setLoading(false);
+      try {
+        const data = await fetchAffiliateLinks(affiliateId);
+        setSavedLinks(data.map(formatLink));
+      } catch {
+        setLoadError('Unable to load saved affiliate links.');
+      } finally {
+        setLoading(false);
+      }
     }
     loadLinks();
   }, []);
@@ -58,43 +79,40 @@ export default function AffiliateLinksPage() {
     try {
       setIsSubmitting(true);
       
-      // Extract Product ID if present in the URL path (e.g. /products/123)
-      const urlObj = new URL(targetUrl.startsWith('http') ? targetUrl : `https://${targetUrl}`);
-      const pathSegments = urlObj.pathname.split('/').filter(Boolean);
-      const extractedProductId = pathSegments.length > 0 ? pathSegments[pathSegments.length - 1] : 'general';
-
-      // Call Server Action to save to Supabase
-      const result = await createAffiliateLink(affiliateId, extractedProductId, '');
-
-      if (result.url) {
-        setGeneratedLink(result.url);
-
-        const newSavedLink = {
-          id: result.link?.id || `link-${Date.now()}`,
-          title: 'New Custom Link',
-          originalUrl: targetUrl,
-          affiliateUrl: result.url,
-          clicks: 0,
-          sales: 0,
-          date: 'Just Now'
-        };
-
-        setSavedLinks([newSavedLink, ...savedLinks]);
-        setTargetUrl('');
-      } else {
-        alert(result.error || 'Failed to generate affiliate link.');
+      setGeneratedLink('');
+      const urlObj = new URL(targetUrl.trim(), window.location.origin);
+      const productPath = urlObj.pathname.match(/^\/products\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i);
+      if (urlObj.origin !== window.location.origin || urlObj.username || urlObj.password || !productPath) {
+        alert('Enter a valid product URL from this store.');
+        return;
       }
-    } catch (error) {
-      alert("Please enter a valid URL");
+
+      const result = await createAffiliateLink(affiliateId, productPath[1], '');
+      const link = result?.success && result.link?.id ? formatLink(result.link) : null;
+      if (!link?.affiliateUrl) {
+        alert(result?.error || 'Failed to generate affiliate link.');
+        return;
+      }
+
+      setGeneratedLink(link.affiliateUrl);
+      setSavedLinks(previous => [link, ...previous]);
+      setTargetUrl('');
+    } catch {
+      alert('Unable to generate an affiliate link. Check the product URL and try again.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleCopy = (text, id) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopy = async (text, id) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      alert('Unable to copy the link.');
+    }
   };
 
   const filteredLinks = savedLinks.filter(link => 
@@ -109,7 +127,7 @@ export default function AffiliateLinksPage() {
       <div>
         <h1 className="text-2xl font-black text-slate-900 tracking-tight">Affiliate Links</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Generate custom tracking links for any product or page to start earning commissions.
+          Product promotion links have a 365-day validity policy from creation. Tracking and purchase attribution are not verified here.
         </p>
       </div>
 
@@ -121,7 +139,7 @@ export default function AffiliateLinksPage() {
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-900">Create New Link</h2>
-            <p className="text-[11px] text-slate-500">Paste any store URL below to get your affiliate version.</p>
+            <p className="text-[11px] text-slate-500">Paste a product URL from this store to generate your affiliate link.</p>
           </div>
         </div>
 
@@ -130,7 +148,7 @@ export default function AffiliateLinksPage() {
             <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
             <input
               type="text"
-              placeholder="e.g. https://yourstore.com/products/shirt"
+              placeholder="/products/product-id"
               value={targetUrl}
               onChange={(e) => setTargetUrl(e.target.value)}
               className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-3 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-purple-600 focus:bg-white transition-all font-medium"
@@ -155,7 +173,7 @@ export default function AffiliateLinksPage() {
         {generatedLink && (
           <div className="mt-4 p-4 bg-emerald-50 border border-emerald-100 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-4 transition-all">
             <div className="w-full flex-1 min-w-0">
-              <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">Your Affiliate Link is Ready:</span>
+              <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">Saved product promotion link (tracking not verified):</span>
               <p className="text-sm font-mono font-semibold text-emerald-900 truncate mt-0.5">{generatedLink}</p>
             </div>
             <button
@@ -208,13 +226,16 @@ export default function AffiliateLinksPage() {
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-slate-500 truncate">
                       <ExternalLink className="w-3 h-3 shrink-0" />
-                      <a href={link.originalUrl} target="_blank" rel="noopener noreferrer" className="hover:text-purple-600 truncate transition-colors">
-                        {link.originalUrl}
-                      </a>
+                      {link.originalUrl ? (
+                        <a href={link.originalUrl} target="_blank" rel="noopener noreferrer" className="hover:text-purple-600 truncate transition-colors">
+                          {link.originalUrl}
+                        </a>
+                      ) : 'URL unavailable'}
                     </div>
+                    <p className="text-[11px] text-slate-500">{link.validity}{link.expires ? ` · Expires ${link.expires} UTC` : ''}</p>
                     {/* Performance Stats */}
                     <div className="flex items-center gap-3 pt-1.5">
-                      <span className="text-[11px] font-semibold text-slate-600"><span className="text-purple-600 font-bold">{link.clicks}</span> Clicks</span>
+                      <span className="text-[11px] font-semibold text-slate-600"><span className="text-purple-600 font-bold">{link.clicks}</span> Unverified clicks</span>
                       <span className="w-1 h-1 rounded-full bg-slate-300"></span>
                       <span className="text-[11px] font-semibold text-slate-600"><span className="text-emerald-600 font-bold">{link.sales}</span> Sales</span>
                     </div>
@@ -223,10 +244,11 @@ export default function AffiliateLinksPage() {
                   {/* Copy Action */}
                   <div className="flex items-center gap-2 shrink-0 md:w-auto w-full">
                     <div className="flex-1 md:flex-none border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 text-[11px] font-mono text-slate-600 truncate max-w-[200px]">
-                      {link.affiliateUrl}
+                      {link.affiliateUrl || 'URL unavailable'}
                     </div>
                     <button
                       onClick={() => handleCopy(link.affiliateUrl, link.id)}
+                      disabled={!link.affiliateUrl}
                       className={`p-2 rounded-lg transition-all cursor-pointer border ${
                         copiedId === link.id 
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-600' 
@@ -246,8 +268,8 @@ export default function AffiliateLinksPage() {
               <div className="w-12 h-12 bg-slate-50 border border-slate-100 rounded-full flex items-center justify-center mx-auto text-slate-400">
                 <Link2 className="w-5 h-5" />
               </div>
-              <p className="text-xs font-bold text-slate-700">No links found</p>
-              <p className="text-[11px] text-slate-400">Create a new tracking link above or try a different search term.</p>
+              <p className="text-xs font-bold text-slate-700">{loadError || 'No links found'}</p>
+              <p className="text-[11px] text-slate-400">{loadError ? 'Refresh the page to retry.' : 'Create a product promotion link or try a different search term.'}</p>
             </div>
           )}
         </div>

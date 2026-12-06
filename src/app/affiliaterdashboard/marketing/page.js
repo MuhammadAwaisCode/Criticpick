@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   PieChart, 
   Image as ImageIcon, 
@@ -15,6 +15,48 @@ import {
 } from 'lucide-react';
 import { fetchMarketingAssets } from '@/actions/marketingActions';
 
+function safeUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  try {
+    const url = new URL(value, window.location.origin);
+    if (url.username || url.password) return '';
+    if (url.protocol === 'https:' ||
+        (url.protocol === 'http:' && url.origin === window.location.origin)) {
+      return url.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function escapeAttribute(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;',
+    '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
+function getEmbedCode(banner) {
+  const target = safeUrl(banner?.targetUrl);
+  const image = safeUrl(banner?.imageUrl);
+  if (!target || !image) return '';
+  return `<a href="${escapeAttribute(target)}" target="_blank" rel="noopener noreferrer">\n  <img src="${escapeAttribute(image)}" alt="${escapeAttribute(banner.title)}" />\n</a>`;
+}
+
+function textValue(value, fallback = 'Unavailable') {
+  return typeof value === 'string' && value.trim() ? value :
+    typeof value === 'number' && Number.isFinite(value) ? String(value) : fallback;
+}
+
+function reportedClicks(value) {
+  if (value === null || value === undefined ||
+      (typeof value !== 'number' && typeof value !== 'string') ||
+      String(value).trim() === '') return 'Unavailable';
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count.toLocaleString() : 'Unavailable';
+}
+
 export default function MarketingCampaignsPage() {
   const [activeTab, setActiveTab] = useState('campaigns');
   const [copiedId, setCopiedId] = useState(null);
@@ -22,47 +64,64 @@ export default function MarketingCampaignsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [copyError, setCopyError] = useState('');
 
   // Dynamic Data States
   const [campaignStats, setCampaignStats] = useState([]);
   const [banners, setBanners] = useState([]);
   const [coupons, setCoupons] = useState([]);
 
-  // Fetch Marketing Assets from Database
-  const loadAssetsData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetchMarketingAssets('CURRENT_USER_ID');
+  useEffect(() => {
+    let active = true;
 
-      if (response?.success && response?.data) {
-        setCampaignStats(response.data.campaigns || []);
-        setBanners(response.data.banners || []);
-        setCoupons(response.data.coupons || []);
-      } else {
-        setError(response?.error || 'Unable to load promotional assets.');
+    async function loadAssetsData() {
+      try {
+        const response = await fetchMarketingAssets('CURRENT_USER_ID');
+        const data = response?.data;
+        if (!response?.success || !data ||
+            ![data.campaigns, data.banners, data.coupons].every(list =>
+              Array.isArray(list) && list.every(item => item && typeof item === 'object' && !Array.isArray(item))
+            )) {
+          throw new Error('Invalid marketing response');
+        }
+        if (active) {
+          setCampaignStats(data.campaigns);
+          setBanners(data.banners);
+          setCoupons(data.coupons);
+        }
+      } catch {
+        if (active) setError('Unable to load promotional assets. Please try again.');
+      } finally {
+        if (active) setLoading(false);
       }
-    } catch (err) {
-      console.error('Failed to load marketing assets:', err);
-      setError('An error occurred while communicating with the database.');
-    } finally {
-      setLoading(false);
     }
+
+    loadAssetsData();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    loadAssetsData();
-  }, [loadAssetsData]);
+    if (copiedId === null) return;
+    const timer = setTimeout(() => setCopiedId(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedId]);
 
-  const handleCopy = (text, id) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopy = async (text, id) => {
+    setCopyError('');
+    setCopiedId(null);
+    try {
+      if (typeof text !== 'string' || !text.trim()) throw new Error('Missing text');
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+    } catch {
+      setCopyError('Unable to copy. Please try again.');
+    }
   };
 
-  const filteredCampaigns = campaignStats.filter((c) =>
-    c.subId.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredCampaigns = campaignStats.filter(c =>
+    textValue(c.subId, '').toLowerCase().includes(searchTerm.toLowerCase())
   );
+  const embedCode = getEmbedCode(embedModal);
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
@@ -76,10 +135,10 @@ export default function MarketingCampaignsPage() {
       </div>
 
       {/* ERROR BANNER */}
-      {error && (
+      {(error || copyError) && (
         <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-          <span>{error}</span>
+          <span role="alert">{error || copyError}</span>
         </div>
       )}
 
@@ -124,7 +183,7 @@ export default function MarketingCampaignsPage() {
           <Loader2 className="w-8 h-8 text-purple-600 animate-spin" />
           <p className="text-xs text-slate-500 font-medium">Loading promotional assets and tracking data...</p>
         </div>
-      ) : (
+      ) : error ? null : (
         <>
           {/* TAB 1: SUB-ID CAMPAIGN ANALYTICS */}
           {activeTab === 'campaigns' && (
@@ -151,7 +210,7 @@ export default function MarketingCampaignsPage() {
                     <thead>
                       <tr className="bg-slate-50/70 text-slate-400 font-bold border-b border-slate-100 uppercase tracking-wider text-[10px]">
                         <th className="py-3.5 px-5">Campaign / SubID</th>
-                        <th className="py-3.5 px-5">Clicks</th>
+                        <th className="py-3.5 px-5">Reported Clicks</th>
                         <th className="py-3.5 px-5">Sales</th>
                         <th className="py-3.5 px-5">Conv. Rate</th>
                         <th className="py-3.5 px-5">Order Revenue</th>
@@ -166,22 +225,22 @@ export default function MarketingCampaignsPage() {
                           </td>
                         </tr>
                       ) : (
-                        filteredCampaigns.map((item) => (
-                          <tr key={item.subId} className="hover:bg-slate-50/50 transition-colors">
+                        filteredCampaigns.map((item, index) => (
+                          <tr key={`${textValue(item.subId, 'unknown')}-${index}`} className="hover:bg-slate-50/50 transition-colors">
                             <td className="py-3.5 px-5">
                               <span className="font-mono font-semibold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-lg border border-purple-100 inline-block">
-                                {item.subId}
+                                {textValue(item.subId, 'Unknown SubID')}
                               </span>
                             </td>
-                            <td className="py-3.5 px-5 font-semibold text-slate-700">{item.clicks.toLocaleString()}</td>
-                            <td className="py-3.5 px-5 font-semibold text-slate-700">{item.sales}</td>
+                            <td className="py-3.5 px-5 font-semibold text-slate-700">{reportedClicks(item.clicks)}</td>
+                            <td className="py-3.5 px-5 font-semibold text-slate-700">Not verified</td>
                             <td className="py-3.5 px-5">
                               <span className="font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">
-                                {item.conversionRate}
+                                Not verified
                               </span>
                             </td>
-                            <td className="py-3.5 px-5 font-medium text-slate-800">{item.totalRevenue}</td>
-                            <td className="py-3.5 px-5 font-black text-emerald-600 text-right">{item.commission}</td>
+                            <td className="py-3.5 px-5 font-medium text-slate-800">Not verified</td>
+                            <td className="py-3.5 px-5 font-black text-emerald-600 text-right">Not verified</td>
                           </tr>
                         ))
                       )}
@@ -200,33 +259,39 @@ export default function MarketingCampaignsPage() {
                   No promotional banners currently available.
                 </div>
               ) : (
-                banners.map((b) => (
-                  <div key={b.id} className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-4">
+                banners.map((b, index) => (
+                  <div key={`${textValue(b.id, 'banner')}-${index}`} className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-4">
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-bold text-purple-600 bg-purple-50 px-2.5 py-0.5 rounded-full border border-purple-100">
-                          {b.category}
+                          {textValue(b.category)}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-mono">{b.size}</span>
+                        <span className="text-[10px] text-slate-400 font-mono">{textValue(b.size)}</span>
                       </div>
 
-                      <h3 className="text-xs font-bold text-slate-900">{b.title}</h3>
+                      <h3 className="text-xs font-bold text-slate-900">{textValue(b.title)}</h3>
 
                       <div className="bg-slate-100 rounded-xl p-2 border border-slate-200/60 overflow-hidden flex items-center justify-center min-h-[120px]">
-                        <img src={b.imageUrl} alt={b.title} className="max-w-full h-auto rounded object-cover" />
+                        {safeUrl(b.imageUrl) ? (
+                          <img src={safeUrl(b.imageUrl)} alt={textValue(b.title, 'Promotional banner')} referrerPolicy="no-referrer" className="max-w-full h-auto rounded object-cover" />
+                        ) : (
+                          <span className="text-xs text-slate-500">Image unavailable</span>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex gap-2 pt-2">
                       <button
-                        onClick={() => handleCopy(b.targetUrl, `${b.id}-link`)}
-                        className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                        onClick={() => handleCopy(safeUrl(b.targetUrl), `${b.id}-${index}-link`)}
+                        disabled={!safeUrl(b.targetUrl)}
+                        className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
                       >
-                        {copiedId === `${b.id}-link` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} Link
+                        {copiedId === `${b.id}-${index}-link` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} Link
                       </button>
 
                       <button
-                        onClick={() => setEmbedModal(b)}
+                        onClick={() => { setCopyError(''); setEmbedModal(b); }}
+                        disabled={!getEmbedCode(b)}
                         className="flex-1 bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
                       >
                         <Code className="w-3.5 h-3.5" /> HTML Code
@@ -243,34 +308,36 @@ export default function MarketingCampaignsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {coupons.length === 0 ? (
                 <div className="col-span-full py-12 text-center bg-white border border-slate-200/80 rounded-2xl text-slate-400 text-xs font-medium">
-                  No active discount codes assigned to your account.
+                  No discount codes returned for your account.
                 </div>
               ) : (
-                coupons.map((coupon) => (
-                  <div key={coupon.code} className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3 flex flex-col justify-between">
+                coupons.map((coupon, index) => (
+                  <div key={`${textValue(coupon.code, 'coupon')}-${index}`} className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3 flex flex-col justify-between">
                     <div>
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-100">
-                          Active Promo Code
+                          Assigned Promo Code
                         </span>
-                        <span className="text-xs text-slate-400 font-medium">{coupon.usageCount}</span>
+                        <span className="text-xs text-slate-400 font-medium">{textValue(coupon.usageCount)}</span>
                       </div>
 
                       <div className="flex items-center gap-3 my-3">
                         <span className="text-xl font-mono font-black text-slate-900 bg-slate-100 border border-slate-300 border-dashed px-4 py-2 rounded-xl">
-                          {coupon.code}
+                          {textValue(coupon.code)}
                         </span>
-                        <span className="text-sm font-black text-emerald-600">{coupon.discount}</span>
+                        <span className="text-sm font-black text-emerald-600">{textValue(coupon.discount)}</span>
                       </div>
 
-                      <p className="text-xs text-slate-500">{coupon.description}</p>
+                      <p className="text-xs text-slate-500">{textValue(coupon.description, '')}</p>
+                      <p className="text-[11px] text-slate-400 mt-1">Validity not verified.</p>
                     </div>
 
                     <button
-                      onClick={() => handleCopy(coupon.code, coupon.code)}
+                      onClick={() => handleCopy(coupon.code, `coupon-${index}`)}
+                      disabled={typeof coupon.code !== 'string' || !coupon.code.trim()}
                       className="w-full bg-slate-900 hover:bg-purple-600 text-white font-semibold text-xs py-2.5 rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
                     >
-                      {copiedId === coupon.code ? (
+                      {copiedId === `coupon-${index}` ? (
                         <>
                           <Check className="w-4 h-4 text-emerald-400" /> Copied Code!
                         </>
@@ -299,12 +366,13 @@ export default function MarketingCampaignsPage() {
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Copy and paste this snippet directly into your website's HTML code:
+              Copy this banner snippet. Affiliate tracking and destination approval must be verified separately.
             </p>
+            {copyError && <p role="alert" className="text-xs text-rose-700">{copyError}</p>}
             <textarea
               readOnly
               rows={4}
-              value={`<a href="${embedModal.targetUrl}" target="_blank" rel="noopener noreferrer">\n  <img src="${embedModal.imageUrl}" alt="${embedModal.title}" />\n</a>`}
+              value={embedCode}
               className="w-full text-xs font-mono bg-slate-900 text-slate-100 p-3.5 rounded-xl border border-slate-800 focus:outline-none selection:bg-purple-500"
             />
             <div className="flex justify-end gap-2 pt-2">
@@ -315,7 +383,8 @@ export default function MarketingCampaignsPage() {
                 Close
               </button>
               <button
-                onClick={() => handleCopy(`<a href="${embedModal.targetUrl}" target="_blank" rel="noopener noreferrer"><img src="${embedModal.imageUrl}" alt="${embedModal.title}" /></a>`, 'embed-code')}
+                onClick={() => handleCopy(embedCode, 'embed-code')}
+                disabled={!embedCode}
                 className="bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs px-4 py-2 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
               >
                 {copiedId === 'embed-code' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} Copy Code

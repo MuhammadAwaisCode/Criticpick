@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { getAccount, getVendorStatus, isActiveCustomer, hasRole } from '@/lib/permissions.js';
 import {
-  User,
   Mail,
   Lock,
   Eye,
@@ -29,114 +29,60 @@ export default function VendorSignIn() {
 
   // UI States
   const [showPassword, setShowPassword] = useState(false);
-  const [avatarLetter, setAvatarLetter] = useState('?');
+  const avatarLetter = formValues.identifier.trim().charAt(0).toUpperCase() || '?';
 
   function handleFieldChange(field, value) {
     setFormValues((prev) => ({ ...prev, [field]: value }));
     setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
     setAuthError('');
 
-    if (field === 'identifier') {
-      const trimmed = value.trim();
-      setAvatarLetter(trimmed ? trimmed.charAt(0).toUpperCase() : '?');
-    }
   }
 
   function validate() {
     const nextErrors = {};
-    if (!formValues.identifier.trim()) {
-      nextErrors.identifier = 'Vendor Email or Username is required';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formValues.identifier.trim())) {
+      nextErrors.identifier = 'Please enter your vendor email address';
     }
-    if (!formValues.password.trim()) {
+    if (!formValues.password) {
       nextErrors.password = 'Password is required';
     }
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   }
 
-  // Supabase Email/Password Login Handler
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!validate()) return;
-
+    if (isSubmitting || isGoogleLoading || !validate()) return;
     setIsSubmitting(true);
     setAuthError('');
-
+    let signedIn = false;
+    let denial = 'Sign-in failed or vendor access is restricted. Check your credentials or contact support.';
     try {
-      let emailToSubmit = formValues.identifier.trim();
-
-      // Step 1: Resolve Username to Email if needed
-      if (!emailToSubmit.includes('@')) {
-        const { data: userData, error: usernameError } = await supabase
-          .from('profiles')
-          .select('email')
-          .eq('username', emailToSubmit)
-          .maybeSingle();
-
-        if (usernameError || !userData?.email) {
-          throw new Error('Vendor username not found. Please check your credentials.');
-        }
-        emailToSubmit = userData.email;
-      }
-
-      // Step 2: Authenticate User
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: emailToSubmit,
+        email: formValues.identifier.trim().toLowerCase(),
         password: formValues.password,
       });
-
       if (error) throw error;
-
-      const user = data.user;
-
-      // Step 3: Confirm role via profiles table
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .maybeSingle();
-
-      if (profileError) throw profileError;
-
-      const accountRole = profile?.role || user?.user_metadata?.role;
-
-      // Role Enforcement
-      if (accountRole && accountRole !== 'vendor') {
-        await supabase.auth.signOut();
-        throw new Error('Unauthorized access. This portal is exclusively for Vendors.');
+      signedIn = true;
+      if (!data?.session) throw new Error('Missing session');
+      const account = await getAccount(supabase);
+      const status = await getVendorStatus(supabase, account);
+      if (status !== 'active' && isActiveCustomer(account) && !hasRole(account, 'vendor') && !hasRole(account, 'superadmin')) {
+        router.replace('/vendor-application');
+        return;
       }
-
-      // Step 4: Look up this vendor's account_status (source of truth for approval)
-      const { data: vendorRecord, error: vendorError } = await supabase
-        .from('vendors')
-        .select('account_status')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (vendorError) throw vendorError;
-
-      const accountStatus = vendorRecord?.account_status || 'pending_admin';
-
-      // Vendor Account Status Verification — login is only allowed once approved
-      if (accountStatus === 'pending_admin') {
-        await supabase.auth.signOut();
-        throw new Error('⏳ Aap ka Vendor account Admin Review mein hai. Admin ki approval ke baad hi aap login kar saken gay.');
+      if (status !== 'active') throw new Error('Vendor access denied');
+      router.replace('/vendoradmin/profile');
+    } catch {
+      if (signedIn) {
+        try {
+          const { error } = await supabase.auth.signOut({ scope: 'local' });
+          if (error) throw error;
+        } catch {
+          denial = 'Could not clear the session. Please sign out before trying again.';
+        }
       }
-
-      if (accountStatus === 'rejected') {
-        await supabase.auth.signOut();
-        throw new Error('❌ Aap ka Vendor account reject kar diya gaya hai. Further details ke liye support team se rabta karein.');
-      }
-
-      if (accountStatus !== 'approved') {
-        await supabase.auth.signOut();
-        throw new Error('Account status invalid. Please contact support.');
-      }
-
-      router.push('/vendoradmin/profile');
-    } catch (err) {
-      console.error('Vendor Login Error:', err);
-      setAuthError(err.message || 'Invalid vendor credentials.');
+      setAuthError(denial);
     } finally {
       setIsSubmitting(false);
     }
@@ -144,10 +90,11 @@ export default function VendorSignIn() {
 
   // Supabase Google OAuth Handler
   const handleGoogleSignIn = async () => {
+    if (isSubmitting || isGoogleLoading) return;
     setIsGoogleLoading(true);
     setAuthError('');
 
-    const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+    const redirectOrigin = window.location.origin;
 
     try {
       const { error } = await supabase.auth.signInWithOAuth({
@@ -158,24 +105,22 @@ export default function VendorSignIn() {
       });
 
       if (error) throw error;
-    } catch (err) {
-      console.error('Google Auth Error:', err);
+    } catch {
       setAuthError('Could not connect to Google authentication.');
       setIsGoogleLoading(false);
     }
   };
 
-  const isEmailInput = formValues.identifier.includes('@');
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
+    <div className="bg-stone-50 min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
       
       {/* Standard Compact Card (380px Max-Width) */}
-      <div className="bg-white p-6 rounded-2xl shadow-xl w-full max-w-[380px] border border-purple-200">
+      <div className="bg-white p-5 sm:p-7 rounded-lg shadow-sm w-full max-w-md border border-purple-200">
         
         {/* Vendor Portal Badge & Compact Avatar */}
         <div className="flex flex-col items-center mb-3">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[11px] font-semibold mb-3 border border-purple-200">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-semibold mb-3 border border-purple-200">
             <Store className="w-3 h-3 text-purple-700" /> Vendor Portal
           </span>
 
@@ -201,17 +146,18 @@ export default function VendorSignIn() {
           
           {/* Email/Username Input */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Email or Username</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Email Address</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
-                {isEmailInput ? <Mail className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+                <Mail className="w-3.5 h-3.5" />
               </div>
               <input
-                type="text"
+                type="email"
+                autoComplete="email"
                 id="login-identifier"
                 value={formValues.identifier}
                 onChange={(e) => handleFieldChange('identifier', e.target.value)}
-                placeholder="Vendor Email or Username"
+                placeholder="Vendor Email Address"
                 disabled={isSubmitting || isGoogleLoading}
                 className={`w-full pl-9 pr-3 py-2 text-xs border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.identifier ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -227,7 +173,7 @@ export default function VendorSignIn() {
           
           {/* Password Input */}
           <div className="mb-1.5">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Password</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Password</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Lock className="w-3.5 h-3.5" />
@@ -235,6 +181,7 @@ export default function VendorSignIn() {
               <input
                 type={showPassword ? 'text' : 'password'}
                 id="login-password"
+                autoComplete="current-password"
                 value={formValues.password}
                 onChange={(e) => handleFieldChange('password', e.target.value)}
                 placeholder="Enter your password"
@@ -262,7 +209,7 @@ export default function VendorSignIn() {
           <div className="mb-4 text-right">
             <Link 
               href="/forgot-password" 
-              className="text-[11px] font-semibold text-purple-700 hover:text-purple-950 hover:underline transition"
+              className="text-xs font-semibold text-purple-700 hover:text-purple-950 hover:underline transition"
             >
               Forgot Password?
             </Link>

@@ -2,142 +2,34 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { useCart } from '@/context/CartContext';
+import { productPrice, safeProductImage } from '@/lib/storefront-navigation';
 
-// Renders a 5-star rating row (full / half / empty) based on a numeric rating.
-function StarRating({ rating, reviewCount, size = 'text-[9px] sm:text-[10px]' }) {
-  const fullStars = Math.floor(rating);
-  const hasHalfStar = rating - fullStars >= 0.5;
-
+// Cart and wishlist mutations remain disabled until their contracts are reviewed.
+export default function ProductCard({ product, compact = false }) {
+  const [failedImage, setFailedImage] = useState(null);
+  const image = safeProductImage(product.image, process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const price = productPrice(product.price, product.currency);
+  const productHref = `/products/${encodeURIComponent(String(product.id))}`;
+  const original = productPrice(product.originalPrice, product.currency);
+  const hasDiscount = price !== 'Price unavailable' && original !== 'Price unavailable' && Number(product.originalPrice) > Number(product.price);
+  const rating = product.rating;
+  const reviewCount = product.reviewCount;
+  const rated = typeof rating === 'number' && Number.isFinite(rating) && rating >= 0 && rating <= 5 && Number.isInteger(reviewCount) && reviewCount > 0;
   return (
-    <div className="flex items-center flex-wrap gap-0.5 mb-1.5">
-      {[0, 1, 2, 3, 4].map((index) => {
-        let iconClass = 'far fa-star';
-        if (index < fullStars) {
-          iconClass = 'fas fa-star';
-        } else if (index === fullStars && hasHalfStar) {
-          iconClass = 'fas fa-star-half-alt';
-        }
-        return <i key={index} className={`${iconClass} text-yellow-400 ${size}`} />;
-      })}
-      {typeof reviewCount === 'number' && (
-        <span className="text-[9px] sm:text-[10px] text-gray-400 ml-1">
-          ({reviewCount.toLocaleString()})
-        </span>
-      )}
-    </div>
-  );
-}
-
-/**
- * Shared product card used across the homepage rows and the products grid.
- */
-export default function ProductCard({ product, compact = false, onAddToCart }) {
-  const { addToCart } = useCart();
-  const [isAdded, setIsAdded] = useState(false);
-  const [isWishlisted, setIsWishlisted] = useState(false);
-
-  const discountPercent =
-    product.originalPrice && product.originalPrice > product.price
-      ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
-      : null;
-
-  function handleAddToCart(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    
-    // Updates global CartContext & TopNav counter
-    addToCart(product);
-
-    // Call optional parent prop callback if provided
-    if (typeof onAddToCart === 'function') {
-      onAddToCart(product);
-    }
-
-    setIsAdded(true);
-    window.setTimeout(() => setIsAdded(false), 2000);
-  }
-
-  function handleToggleWishlist(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    setIsWishlisted((prev) => !prev);
-  }
-
-  return (
-    <div
-      className={`product-card relative bg-white/90 backdrop-blur rounded-2xl overflow-hidden border border-purple-100 shadow-sm max-w-full ${
-        compact ? 'w-[140px] sm:w-[170px] shrink-0 snap-start' : 'w-full'
-      }`}
-    >
-      {/* Wishlist toggle */}
-      <button
-        type="button"
-        onClick={handleToggleWishlist}
-        aria-label={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
-        className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 z-10 bg-white/95 text-purple-700 rounded-full w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center shadow cursor-pointer"
-      >
-        <i className={`${isWishlisted ? 'fas text-pink-500' : 'far'} fa-heart text-xs sm:text-sm`} />
-      </button>
-
-      {product.badge && (
-        <span
-          className={`absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-10 text-white text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full ${
-            product.badge === 'NEW'
-              ? 'bg-blue-500'
-              : product.badge === 'BESTSELLER'
-              ? 'bg-purple-700'
-              : 'bg-red-500'
-          }`}
-        >
-          {product.badge === 'SALE' && discountPercent ? `-${discountPercent}%` : product.badge}
-        </span>
-      )}
-
-      <Link href={`/products/${product.id}`} className="block">
-        <img
-          src={product.image}
-          alt={product.name}
-          className={`w-full object-cover ${compact ? 'h-[100px] sm:h-[130px]' : 'h-[120px] sm:h-[140px] md:h-[160px]'}`}
-        />
-
+    <div className={`product-card relative bg-white rounded-lg overflow-hidden border border-stone-200 shadow-sm max-w-full ${compact ? 'w-[140px] sm:w-[170px] shrink-0 snap-start' : 'w-full'}`}>
+      {hasDiscount && <span className="absolute top-2 left-2 z-10 text-white text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500">-{Math.round((1 - Number(product.price) / Number(product.originalPrice)) * 100)}%</span>}
+      <Link href={productHref} className="block">
+        {image && failedImage !== image ? <img src={image} alt={product.name} loading="lazy" decoding="async" onError={() => setFailedImage(image)} className={`w-full object-cover ${compact ? 'h-[100px] sm:h-[130px]' : 'h-[120px] sm:h-[140px] md:h-[160px]'}`} /> : <div className={`bg-purple-50 flex items-center justify-center text-xs text-gray-500 ${compact ? 'h-[100px] sm:h-[130px]' : 'h-[120px] sm:h-[140px] md:h-[160px]'}`}>Image unavailable</div>}
         <div className="p-2.5 sm:p-3 pb-0">
-          {product.brand && (
-            <p className="text-[9px] sm:text-[10px] text-purple-500 font-bold uppercase mb-0.5 truncate">
-              {product.brand}
-            </p>
-          )}
-          <p className="text-xs sm:text-sm font-bold text-gray-800 leading-snug mb-1.5 line-clamp-2 min-h-[2.2em] break-words">
-            {product.name}
-          </p>
-          <StarRating rating={product.rating} reviewCount={product.reviewCount} />
+          {product.brand && <p className="text-[10px] text-purple-500 font-bold uppercase mb-0.5 truncate">{product.brand}</p>}
+          <p className="text-xs sm:text-sm font-bold text-gray-800 leading-snug mb-1.5 line-clamp-2 min-h-[2.2em] break-words">{product.name}</p>
+          {rated ? <p className="text-[10px] text-gray-600 mb-1.5"><span aria-hidden="true" className="text-yellow-500">{Array.from({ length: 5 }, (_, i) => i < Math.round(rating) ? '★' : '☆').join('')}</span> {rating.toFixed(1)} ({reviewCount.toLocaleString()})</p> : null}
         </div>
       </Link>
-
       <div className="px-2.5 sm:px-3 pb-2.5 sm:pb-3">
-        <div className="flex items-center flex-wrap gap-1 mb-2">
-          <span className="text-purple-700 font-black text-xs sm:text-sm">
-            Rs {product.price.toLocaleString()}
-          </span>
-          {product.originalPrice && product.originalPrice > product.price && (
-            <span className="text-gray-400 text-[10px] sm:text-xs line-through">
-              Rs {product.originalPrice.toLocaleString()}
-            </span>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={handleAddToCart}
-          className={`w-full text-[9px] sm:text-[10px] font-bold py-1.5 rounded-xl transition shadow-sm flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-            isAdded
-              ? 'bg-green-500 text-white'
-              : 'bg-gradient-to-r from-purple-600 to-pink-500 text-white hover:opacity-90'
-          }`}
-        >
-          <i className={`fas ${isAdded ? 'fa-check' : 'fa-cart-plus'}`} />
-          <span className="truncate">{isAdded ? 'Added to Cart' : 'Add to Cart'}</span>
-        </button>
+        <div className="flex items-center flex-wrap gap-1 mb-2"><span className="text-stone-900 font-extrabold text-sm">{price}</span>{hasDiscount && <span className="text-gray-400 text-[10px] line-through">{original}</span>}</div>
+        <p className="text-[10px] text-gray-600 mb-2">{product.status === 'In Stock' || product.status === 'Out of Stock' ? product.status : 'Availability unverified'}</p>
+        <Link href={productHref} className="w-full text-xs font-bold py-2 rounded-xl transition shadow-sm flex items-center justify-center gap-1 bg-purple-800 text-white hover:opacity-90">View Product</Link>
       </div>
     </div>
   );

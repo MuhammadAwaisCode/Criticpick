@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { getAccount, isActiveCustomer, hasRole } from '@/lib/permissions.js';
 import {
   Store,
   Mail,
@@ -12,14 +12,12 @@ import {
   EyeOff,
   Loader2,
   AlertCircle,
-  CheckCircle2,
   UserPlus,
   Camera,
   Building2,
 } from 'lucide-react';
 
 export default function VendorSignUp() {
-  const router = useRouter();
   const supabase = createClient();
 
   // Form State
@@ -31,9 +29,8 @@ export default function VendorSignUp() {
   });
   const [errors, setErrors] = useState({});
   const [authError, setAuthError] = useState('');
-  const [authSuccess, setAuthSuccess] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const submitLock = useRef(false);
 
   // UI States
   const [showPassword, setShowPassword] = useState(false);
@@ -44,14 +41,13 @@ export default function VendorSignUp() {
     setForm((prev) => ({ ...prev, [field]: value }));
     setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
     setAuthError('');
-    setAuthSuccess('');
   };
 
   // Avatar Photo Handler
   const handleAvatarChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (!file.type.startsWith('image/')) {
+      if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
         setAuthError('Please select a valid image file');
         return;
       }
@@ -104,91 +100,68 @@ export default function VendorSignUp() {
     return Object.keys(nextErrors).length === 0;
   };
 
-  // Supabase Signup Handler
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validate()) return;
-
+    if (submitLock.current || !validate()) return;
+    submitLock.current = true;
     setIsSubmitting(true);
     setAuthError('');
-    setAuthSuccess('');
-
+    let sessionCreated = false;
     try {
-      const cleanEmail = form.email.trim();
-
       const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
+        email: form.email.trim().toLowerCase(),
         password: form.password,
         options: {
-          data: {
-            role: 'vendor',
-            full_name: form.storeName.trim(),
-            status: 'pending', // Pending Admin Approval for Vendors
-          },
+          emailRedirectTo: `${window.location.origin}/auth/callback?role=vendor&next=/vendoradmin/profile`,
+          // Registration hints only. Trusted provisioning must enforce role and pending status.
+          data: { full_name: form.storeName.trim() },
         },
       });
-
       if (error) throw error;
-
-      const newUser = data.user;
-
-      // Create the vendor record. Approval always starts as pending_admin;
-      // the seapanel admin panel is the only place that can flip this to 'approved'.
-      if (newUser) {
-        const { error: vendorInsertError } = await supabase
-          .from('vendors')
-          .insert({
-            user_id: newUser.id,
-            store_name: form.storeName.trim(),
-            email: cleanEmail,
-            account_status: 'pending_admin',
-          });
-
-        if (vendorInsertError) throw vendorInsertError;
+      sessionCreated = Boolean(data?.session);
+      if (!data?.user) throw new Error('Registration not confirmed');
+      if (!sessionCreated) {
+        setForm(prev => ({ ...prev, password: '', confirmPassword: '' }));
+        window.location.assign('/verify-email?intent=vendor');
+        return;
+      } else {
+        const account = await getAccount(supabase);
+        if (!isActiveCustomer(account) || hasRole(account, 'vendor') || hasRole(account, 'superadmin')) throw new Error('Customer account not verified');
+        window.location.assign('/vendor-application');
+        return;
       }
-
-      setAuthSuccess('Vendor application submitted! Your account is pending Admin review.');
-    } catch (err) {
-      console.error('Vendor Sign-Up Error:', err);
-      setAuthError(err?.message || 'Registration failed. Please try again.');
+    } catch {
+      let logoutFailed = false;
+      if (sessionCreated) {
+        try {
+          const { error } = await supabase.auth.signOut({ scope: 'local' });
+          logoutFailed = Boolean(error);
+        } catch { logoutFailed = true; }
+      }
+      setAuthError(logoutFailed
+        ? 'Could not clear the session. Please sign out before trying again.'
+        : 'Account registration could not be confirmed. Check your email or contact support before retrying.');
     } finally {
+      submitLock.current = false;
       setIsSubmitting(false);
     }
   };
 
-  // Google OAuth Handler
-  const handleGoogleSignUp = async () => {
-    setIsGoogleLoading(true);
-    setAuthError('');
-
-    try {
-      const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${redirectOrigin}/auth/callback?next=/vendoradmin`,
-        },
-      });
-
-      if (error) throw error;
-    } catch (err) {
-      console.error('Google OAuth Error:', err);
-      setAuthError(err?.message || 'Could not connect to Google authentication.');
-      setIsGoogleLoading(false);
-    }
+  const handleGoogleSignUp = () => {
+    setAuthError('Google vendor registration is unavailable until secure application provisioning is configured. Please use email registration.');
   };
 
   const storeLetter = (form.storeName || form.email || '').trim().charAt(0).toUpperCase() || '?';
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
+    <div className="bg-stone-50 min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
       
       {/* Standard Compact Card (380px Max-Width) */}
-      <div className="bg-white p-6 rounded-2xl shadow-xl w-full max-w-[380px] border border-purple-200">
+      <div className="bg-white p-5 sm:p-7 rounded-lg shadow-sm w-full max-w-md border border-purple-200">
         
         {/* Header Badge & Logo Selector */}
         <div className="flex flex-col items-center mb-3">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[11px] font-semibold mb-3 border border-purple-200">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-semibold mb-3 border border-purple-200">
             <Store className="w-3 h-3" /> Vendor Registration
           </span>
 
@@ -207,16 +180,17 @@ export default function VendorSignUp() {
               className="hidden" 
               accept="image/*" 
               onChange={handleAvatarChange}
-              disabled={isSubmitting || isGoogleLoading}
+              disabled={isSubmitting}
             />
             <label 
               htmlFor="vendor-logo-upload" 
               className="absolute -bottom-1 -right-1 bg-purple-700 text-white p-1 rounded-full shadow-md cursor-pointer hover:bg-purple-800 transition flex items-center justify-center"
-              title="Upload Store Logo"
+              title="Preview store logo (not saved yet)"
             >
               <Camera className="w-3 h-3" />
             </label>
           </div>
+          {avatarImage && <p className="text-[10px] text-purple-600 mt-1">Logo preview only; upload after secure storage is available.</p>}
         </div>
 
         <h2 className="text-xl font-bold text-center text-purple-950">Register Store</h2>
@@ -232,18 +206,11 @@ export default function VendorSignUp() {
           </div>
         )}
 
-        {authSuccess && (
-          <div className="mb-3 p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs rounded-lg flex items-start gap-2 shadow-sm">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-            <span className="leading-snug font-medium">{authSuccess}</span>
-          </div>
-        )}
-
         <form onSubmit={handleSubmit} noValidate>
           
           {/* Store Name */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Store / Business Name</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Store / Business Name</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Building2 className="w-3.5 h-3.5" />
@@ -252,7 +219,7 @@ export default function VendorSignUp() {
                 type="text" 
                 placeholder="My Awesome Store" 
                 value={form.storeName} 
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => handleInputChange('storeName', e.target.value)}
                 className={`w-full pl-9 pr-3 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.storeName ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -264,7 +231,7 @@ export default function VendorSignUp() {
 
           {/* Email Field */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Business Email</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Business Email</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Mail className="w-3.5 h-3.5" />
@@ -273,7 +240,7 @@ export default function VendorSignUp() {
                 type="email" 
                 placeholder="vendor@example.com" 
                 value={form.email} 
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => handleInputChange('email', e.target.value)}
                 className={`w-full pl-9 pr-3 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.email ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -285,7 +252,7 @@ export default function VendorSignUp() {
 
           {/* Password Field */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Password</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Password</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Lock className="w-3.5 h-3.5" />
@@ -294,7 +261,7 @@ export default function VendorSignUp() {
                 type={showPassword ? 'text' : 'password'} 
                 placeholder="Min 8 characters" 
                 value={form.password} 
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => handleInputChange('password', e.target.value)}
                 className={`w-full pl-9 pr-9 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.password ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -313,7 +280,7 @@ export default function VendorSignUp() {
 
           {/* Confirm Password Field */}
           <div className="mb-4">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Confirm Password</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Confirm Password</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Lock className="w-3.5 h-3.5" />
@@ -322,7 +289,7 @@ export default function VendorSignUp() {
                 type={showConfirmPassword ? 'text' : 'password'} 
                 placeholder="Re-enter password" 
                 value={form.confirmPassword} 
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => handleInputChange('confirmPassword', e.target.value)}
                 className={`w-full pl-9 pr-9 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.confirmPassword ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -342,18 +309,18 @@ export default function VendorSignUp() {
           {/* Submit Button */}
           <button 
             type="submit" 
-            disabled={isSubmitting || isGoogleLoading} 
+            disabled={isSubmitting} 
             className="w-full bg-purple-700 text-white py-2.5 px-4 rounded-lg hover:bg-purple-800 transition-all font-semibold shadow-sm border border-purple-700 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2 text-xs sm:text-sm"
           >
             {isSubmitting ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Submitting Application...</span>
+                <span>Creating Account...</span>
               </>
             ) : (
               <>
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>Apply as Vendor</span>
+                <span>Create Vendor Account</span>
               </>
             )}
           </button>
@@ -375,16 +342,9 @@ export default function VendorSignUp() {
         <button
           type="button"
           onClick={handleGoogleSignUp}
-          disabled={isSubmitting || isGoogleLoading}
+          disabled={isSubmitting}
           className="w-full flex items-center justify-center gap-2 bg-white hover:bg-purple-50/50 text-gray-700 py-2 px-4 rounded-lg transition-all font-semibold border border-purple-200 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed text-xs shadow-sm"
         >
-          {isGoogleLoading ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600" />
-              <span className="text-purple-600">Connecting...</span>
-            </>
-          ) : (
-            <>
               <svg className="w-4 h-4" viewBox="0 0 24 24">
                 <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                 <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
@@ -392,10 +352,11 @@ export default function VendorSignUp() {
                 <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
               </svg>
               Sign up with Google
-            </>
-          )}
         </button>
 
+        <p className="mt-4 text-center text-[11px] text-purple-800 font-medium">
+          Already received a verification code? <Link href="/verify-email?intent=vendor" className="font-bold underline">Verify email</Link>
+        </p>
         <p className="mt-4 text-center text-[11px] text-purple-800 font-medium">
           Already registered as vendor?{' '}
           <Link href="/signin/vendor" className="text-purple-950 font-bold hover:underline">

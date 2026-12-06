@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { 
@@ -10,95 +10,60 @@ import {
   FiTruck, 
   FiShield, 
   FiRotateCcw, 
-  FiHeart, 
   FiCheck 
 } from 'react-icons/fi';
-import { FaStar, FaStarHalfAlt } from 'react-icons/fa';
+import { addCustomerWishlistItem } from '@/actions/customerActions';
+import { useUser } from '@/context/UserContext';
 import { useCart } from '@/context/CartContext';
-import { supabase } from '@/lib/supabase/client';
+import { fetchPublicProduct } from '@/actions/storefrontActions';
+import { productPrice } from '@/lib/storefront-navigation';
+import { MAX_QUANTITY } from '@/lib/cart-draft';
 
 export default function ProductDetailPage() {
   const params = useParams();
   const productId = params?.id;
 
-  const { addToCart } = useCart();
+  const { addToCart, isHydrated } = useCart();
 
+  const { role }=useUser();
+  const wishlistLock=useRef(false);
+  const [wishlistBusy,setWishlistBusy]=useState(false);
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
-  const [addedToCart, setAddedToCart] = useState(false);
-
-  // ── Fetch single product from Supabase ─────────────────────────────────────
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [zoom, setZoom] = useState(false);
+  const [failedImage, setFailedImage] = useState(null);
   useEffect(() => {
-    async function fetchProduct() {
-      if (!productId) return;
-      setLoading(true);
-
-      try {
-        const { data, error } = await supabase
-          .from('products')
-          .select('*')
-          .eq('id', productId)
-          .single();
-
-        if (error) throw error;
-
-        if (data) {
-          // Normalize image links into an array
-          let imageList = [];
-          if (Array.isArray(data.images) && data.images.length > 0) {
-            imageList = data.images;
-          } else if (data.image_url) {
-            imageList = [data.image_url];
-          } else if (data.image) {
-            imageList = [data.image];
-          } else {
-            imageList = ['https://placehold.co/800x800/f3e8ff/7e22ce?text=Product+Image'];
-          }
-
-          setProduct({
-            id: data.id,
-            title: data.name || data.title || 'Untitled Product',
-            price: Number(data.price) || 0,
-            originalPrice: data.original_price ? Number(data.original_price) : (data.originalPrice ? Number(data.originalPrice) : null),
-            rating: data.rating || 4.5,
-            reviewsCount: data.review_count || data.reviews_count || data.reviewsCount || 100,
-            vendor: data.brand || data.vendor || 'Verified Seller',
-            inStock: data.in_stock !== undefined ? data.in_stock : true,
-            description: data.description || 'No detailed description available for this item.',
-            images: imageList,
-          });
-        }
-      } catch (err) {
-        console.error('Error loading product details:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchProduct();
+    let active = true;
+    setLoading(true); setProduct(null); setError(''); setNotice(''); setQuantity(1); setSelectedImage(0); setZoom(false); setFailedImage(null);
+    fetchPublicProduct(typeof productId === 'string' ? productId : '').then(result => {
+      if (!active) return;
+      if (result?.success) setProduct(result.product ? { ...result.product, title:result.product.name } : null);
+      else setError('Product details temporarily unavailable.');
+    }).catch(() => { if (active) setError('Product details temporarily unavailable.'); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [productId]);
-
   const handleAddToCart = () => {
-    if (!product) return;
-    addToCart(
-      {
-        id: product.id,
-        name: product.title,
-        price: product.price,
-        image: product.images[0],
-      },
-      quantity
-    );
-    setAddedToCart(true);
-    setTimeout(() => setAddedToCart(false), 2500);
+    if (!product || !isHydrated || product.inStock !== true) return;
+    const result = addToCart(product,quantity);
+    setNotice(result.success ? (result.persisted ? 'Added to local cart. Price and stock must be verified at checkout.' : 'Added for this session only. Browser storage unavailable.') : result.error);
   };
+
+  async function handleWishlist() {
+    if(wishlistLock.current||!product||role!=='customer')return;
+    wishlistLock.current=true;setWishlistBusy(true);
+    try {const r=await addCustomerWishlistItem(product.id);setNotice(r.success?'Saved to wishlist.':r.error||'Wishlist save not confirmed.');}
+    catch {setNotice('Wishlist save not confirmed.');}
+    finally {wishlistLock.current=false;setWishlistBusy(false);}
+  }
 
   // ── Loading Skeleton State ──
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50/50 py-12 px-4 flex flex-col items-center justify-center">
+      <div className="min-h-screen bg-stone-50 py-12 px-4 flex flex-col items-center justify-center">
         <div className="w-12 h-12 border-4 border-purple-600 border-t-transparent rounded-full animate-spin mb-4" />
         <p className="text-slate-600 text-sm font-semibold">Loading product details...</p>
       </div>
@@ -106,12 +71,12 @@ export default function ProductDetailPage() {
   }
 
   // ── Product Not Found State ──
-  if (!product) {
+  if (!product || product.id !== productId) {
     return (
-      <div className="min-h-screen bg-slate-50/50 py-16 px-4 text-center">
+      <div className="min-h-screen bg-stone-50 py-16 px-4 text-center">
         <div className="max-w-md mx-auto bg-white p-8 rounded-2xl border border-slate-200 shadow-sm">
-          <h2 className="text-xl font-bold text-slate-800 mb-2">Product Not Found</h2>
-          <p className="text-slate-500 text-xs mb-6">The item you are looking for does not exist or has been removed.</p>
+          <h2 className="text-xl font-bold text-slate-800 mb-2">{error ? 'Product unavailable' : 'Product Not Found'}</h2>
+          <p className="text-slate-500 text-xs mb-6">{error || 'This item is not available in the public catalogue.'}</p>
           <Link
             href="/products"
             className="inline-block bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs px-6 py-2.5 rounded-full transition"
@@ -124,7 +89,7 @@ export default function ProductDetailPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50/50 py-8 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-stone-50 py-8 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto space-y-6">
         {/* Breadcrumb Navigation */}
         <nav className="text-xs sm:text-sm text-slate-500 flex items-center gap-2">
@@ -136,22 +101,17 @@ export default function ProductDetailPage() {
         </nav>
 
         {/* Product Layout Grid */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-2 gap-8 shadow-sm">
+        <div className="bg-white rounded-lg border border-stone-200 p-4 sm:p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-8 shadow-sm">
           
           {/* Gallery Section */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="aspect-square bg-slate-100 rounded-2xl overflow-hidden border border-slate-200/60 relative">
-              <img
-                src={product.images[selectedImage] || product.images[0]}
-                alt={product.title}
-                className="w-full h-full object-cover"
-              />
-              <button 
-                className="absolute top-4 right-4 p-2.5 bg-white/80 backdrop-blur-md rounded-full text-slate-600 hover:text-red-500 transition shadow-sm"
-                title="Save to Wishlist"
-              >
-                <FiHeart className="w-5 h-5" />
-              </button>
+              {product.images[selectedImage] && failedImage !== product.images[selectedImage] ? (
+                <button type="button" onClick={() => setZoom(v => !v)} aria-label={zoom ? 'Zoom out' : 'Zoom image'} aria-pressed={zoom} className="w-full h-full overflow-hidden cursor-zoom-in">
+                  <img src={product.images[selectedImage]} alt={product.title} onError={() => setFailedImage(product.images[selectedImage])} className={`w-full h-full object-contain transition-transform ${zoom ? 'scale-150' : ''}`} />
+                </button>
+              ) : <div className="h-full flex items-center justify-center text-sm text-slate-500">Image unavailable</div>}
+
             </div>
 
             {/* Thumbnails */}
@@ -160,7 +120,8 @@ export default function ProductDetailPage() {
                 {product.images.map((img, idx) => (
                   <button
                     key={idx}
-                    onClick={() => setSelectedImage(idx)}
+                    aria-label={`Show product image ${idx + 1}`} aria-pressed={selectedImage === idx}
+                    onClick={() => { setSelectedImage(idx); setZoom(false); }}
                     className={`w-20 h-20 rounded-xl overflow-hidden border-2 shrink-0 transition ${
                       selectedImage === idx ? 'border-purple-600 ring-2 ring-purple-100' : 'border-slate-200 opacity-70 hover:opacity-100'
                     }`}
@@ -174,10 +135,10 @@ export default function ProductDetailPage() {
 
           {/* Details Section */}
           <div className="flex flex-col justify-between space-y-6">
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-purple-600 bg-purple-50 px-3 py-1 rounded-md">
-                  {product.vendor}
+                  {product.category || 'Product'}
                 </span>
                 {product.inStock && (
                   <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-md flex items-center gap-1">
@@ -190,33 +151,22 @@ export default function ProductDetailPage() {
                 {product.title}
               </h1>
 
-              {/* Rating */}
-              <div className="flex items-center gap-2">
-                <div className="flex text-amber-400 text-sm">
-                  <FaStar />
-                  <FaStar />
-                  <FaStar />
-                  <FaStar />
-                  <FaStarHalfAlt />
-                </div>
-                <span className="text-xs font-bold text-slate-700">{product.rating}</span>
-                <span className="text-xs text-slate-400">({product.reviewsCount} reviews)</span>
-              </div>
+              <p className="text-xs text-slate-500">{product.status}</p>
 
               {/* Price */}
               <div className="flex items-baseline gap-3 pt-2">
                 <span className="text-3xl font-extrabold text-slate-900">
-                  PKR {product.price.toLocaleString()}
+                  {productPrice(product.price, product.currency)}
                 </span>
                 {product.originalPrice && (
                   <span className="text-base text-slate-400 line-through">
-                    PKR {product.originalPrice.toLocaleString()}
+                    {productPrice(product.originalPrice, product.currency)}
                   </span>
                 )}
               </div>
 
               <p className="text-sm text-slate-600 leading-relaxed border-t border-slate-100 pt-4">
-                {product.description}
+                {product.description || 'Description unavailable.'}
               </p>
 
               {/* Quantity Selection */}
@@ -225,16 +175,16 @@ export default function ProductDetailPage() {
                   Quantity
                 </label>
                 <div className="flex items-center gap-4">
-                  <div className="flex items-center border border-slate-200 rounded-xl bg-slate-50/50">
+                  <div className="flex items-center border border-slate-200 rounded-xl bg-stone-50">
                     <button
-                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                      aria-label="Decrease quantity" onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                       className="p-2.5 text-slate-600 hover:text-purple-600 transition"
                     >
                       <FiMinus className="w-4 h-4" />
                     </button>
                     <span className="px-4 text-sm font-semibold text-slate-900">{quantity}</span>
                     <button
-                      onClick={() => setQuantity((q) => q + 1)}
+                      aria-label="Increase quantity" onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))} disabled={quantity >= MAX_QUANTITY || product.inStock !== true}
                       className="p-2.5 text-slate-600 hover:text-purple-600 transition"
                     >
                       <FiPlus className="w-4 h-4" />
@@ -246,44 +196,26 @@ export default function ProductDetailPage() {
 
             {/* Action Buttons */}
             <div className="space-y-3 pt-4 border-t border-slate-100">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  onClick={handleAddToCart}
-                  className={`w-full py-3.5 px-4 rounded-xl font-semibold flex items-center justify-center gap-2 shadow-md transition ${
-                    addedToCart
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white'
-                  }`}
-                >
-                  {addedToCart ? (
-                    <>
-                      <FiCheck className="w-5 h-5" /> Added to Cart!
-                    </>
-                  ) : (
-                    <>
-                      <FiShoppingBag className="w-5 h-5" /> Add to Cart
-                    </>
-                  )}
+              <div className="grid grid-cols-1 gap-3">
+                <button type="button" onClick={handleAddToCart} disabled={!isHydrated || product.inStock !== true} className="w-full py-3.5 px-4 rounded-xl font-semibold flex items-center justify-center gap-2 shadow-md bg-purple-800 text-white disabled:opacity-50">
+                  <FiShoppingBag className="w-5 h-5" /> Add to Cart
                 </button>
+                {role==='customer'&&<button type="button" onClick={handleWishlist} disabled={wishlistBusy} className="w-full py-3 border border-purple-200 rounded-xl text-purple-700 font-semibold disabled:opacity-50">Save to Wishlist</button>}
 
-                <Link
-                  href="/checkout"
-                  className="w-full text-center bg-slate-900 hover:bg-slate-800 text-white font-semibold py-3.5 px-4 rounded-xl shadow-md transition flex items-center justify-center"
-                >
-                  Buy Now
-                </Link>
               </div>
 
-              {/* Guarantees */}
+              {notice && <p role="status" className="text-xs text-slate-600">{notice}</p>}
+
+              {/* Policy information */}
               <div className="grid grid-cols-3 gap-2 pt-4 border-t border-slate-100 text-center">
                 <div className="p-2 rounded-xl bg-slate-50 text-slate-600 flex flex-col items-center gap-1 text-[11px] font-medium">
-                  <FiTruck className="w-4 h-4 text-purple-600" /> Free Shipping
+                  <FiTruck className="w-4 h-4 text-purple-600" /> <Link href="/shipping-policy">Shipping policy</Link>
                 </div>
                 <div className="p-2 rounded-xl bg-slate-50 text-slate-600 flex flex-col items-center gap-1 text-[11px] font-medium">
-                  <FiRotateCcw className="w-4 h-4 text-purple-600" /> 7 Days Return
+                  <FiRotateCcw className="w-4 h-4 text-purple-600" /> <Link href="/return-policy">Return policy</Link>
                 </div>
                 <div className="p-2 rounded-xl bg-slate-50 text-slate-600 flex flex-col items-center gap-1 text-[11px] font-medium">
-                  <FiShield className="w-4 h-4 text-purple-600" /> Secure Checkout
+                  <FiShield className="w-4 h-4 text-purple-600" /> <Link href="/payment-security">Payment security</Link>
                 </div>
               </div>
             </div>

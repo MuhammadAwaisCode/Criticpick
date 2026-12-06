@@ -1,60 +1,53 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { getAccount, getVendorStatus } from '@/lib/permissions.js';
 
-/**
- * Server Action: Submit Vendor Tax Verification (NTN, Business Reg, Tax Doc URL)
- */
-export async function submitVendorTaxVerification({ ntnNumber, businessRegNumber, taxDocUrl }) {
+export async function submitVendorTaxVerification() {
   try {
     const supabase = await createClient();
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return { success: false, error: 'User not authenticated' };
+    const account = await getAccount(supabase);
+    if (await getVendorStatus(supabase, account) !== 'active') {
+      return { success: false, error: 'An approved vendor account is required.' };
     }
-
-    // Update vendor_settings
-    const { error: vsError } = await supabase
-      .from('vendor_settings')
-      .upsert(
-        {
-          user_id: user.id,
-          ntn_number: ntnNumber,
-          business_reg_number: businessRegNumber,
-          tax_doc_url: taxDocUrl,
-          verification_status: 'pending',
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id' }
-      );
-
-    if (vsError) {
-      console.error('Error updating vendor_settings:', vsError);
-    }
-
-    // Update profiles
-    const { error: profError } = await supabase
-      .from('profiles')
-      .update({
-        ntn_number: ntnNumber,
-        business_reg_number: businessRegNumber,
-        tax_doc_url: taxDocUrl,
-        verification_status: 'pending',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', user.id);
-
-    if (profError) {
-      console.error('Error updating profiles:', profError);
-    }
-
-    return { success: true };
-  } catch (err) {
-    console.error('submitVendorTaxVerification Exception:', err);
-    return { success: false, error: err.message || 'Verification submission failed' };
+    // Do not accept arbitrary document URLs or perform non-atomic verification writes.
+    return { success: false, error: 'Tax verification submission is unavailable until private document storage and verification are configured.' };
+  } catch {
+    return { success: false, error: 'Could not verify vendor access.' };
   }
+}
+
+const VENDOR_COLUMNS = 'id,user_id,contact_name,email,phone,store_name,country,city,created_at,account_status,store_slug';
+function mapVendor(row) {
+  return {
+    id: row.id, userId: row.user_id, contactName: row.contact_name,
+    email: row.email, phone: row.phone, storeName: row.store_name,
+    country: row.country, city: row.city, avatarUrl: null,
+    slug: row.store_slug, joinedDate: row.created_at, accountStatus: row.account_status,
+  };
+}
+
+async function verifiedVendorAccount(supabase) {
+  const account = await getAccount(supabase);
+  return await getVendorStatus(supabase, account) === 'active' ? account : null;
+}
+
+export async function fetchVendorContext() {
+  try {
+    const supabase = await createClient();
+    const account = await verifiedVendorAccount(supabase);
+    if (!account) return { error: 'An approved vendor account is required.' };
+    const { data, error } = await supabase.from('vendors').select(VENDOR_COLUMNS)
+      .eq('user_id', account.id).eq('account_status', 'active').maybeSingle();
+    if (error || !data?.id || data.user_id !== account.id || data.account_status !== 'active') {
+      return { error: 'Could not load verified vendor details.' };
+    }
+    return { vendor: mapVendor(data) };
+  } catch {
+    return { error: 'Could not load vendor details.' };
+  }
+}
+
+export async function updateVendorContextSettings() {
+  return { error: 'Verified account details require a controlled change request.' };
 }

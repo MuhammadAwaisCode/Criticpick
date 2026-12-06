@@ -11,148 +11,83 @@ import {
   AlertCircle
 } from 'lucide-react';
 
+import { fetchAffiliateProfile, updateAffiliateProfile, changeAffiliatePassword } from '@/actions/affiliateActions';
+
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState('profile'); // 'profile' | 'payout' | 'security'
+  const [activeTab, setActiveTab] = useState('profile');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [message, setMessage] = useState({ type: '', text: '' }); // type: 'success' | 'error'
-
-  // Form States
-  const [profile, setProfile] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    website: '',
-  });
-
-  const [payout, setPayout] = useState({
-    method: 'paypal',
-    paypalEmail: '',
-    bankName: '',
-    accountNumber: '',
-    swiftCode: '',
-  });
-
+  const [message, setMessage] = useState({ type: '', text: '' });
+  const [profile, setProfile] = useState(null);
+  const [payoutMethod, setPayoutMethod] = useState('paypal');
   const [security, setSecurity] = useState({
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
+    currentPassword: '', newPassword: '', confirmPassword: ''
   });
 
-  // 1. Fetch User Settings from Database on Mount
   useEffect(() => {
-    async function fetchSettings() {
+    let active = true;
+    async function load() {
       try {
-        setIsLoading(true);
-        
-        // TODO: Replace with your actual API endpoint or Server Action
-        // const response = await fetch('/api/user/settings');
-        // const data = await response.json();
-
-        // Simulated Database Fetch Delay
-        await new Promise((resolve) => setTimeout(resolve, 800));
-
-        // Mock DB Data Population
-        setProfile({
-          name: 'Alex Johnson',
-          email: 'alex.affiliate@example.com',
-          phone: '+1 (555) 019-2834',
-          website: 'https://alexreviews.com',
+        const data = await fetchAffiliateProfile();
+        if (!data) throw new Error('Profile unavailable');
+        if (active) setProfile({
+          name: data.full_name || '', email: data.email || '', phone: data.phone || ''
         });
-
-        setPayout({
-          method: 'paypal',
-          paypalEmail: 'alex.payments@example.com',
-          bankName: 'Global City Bank',
-          accountNumber: '**** **** **** 8821',
-          swiftCode: 'GCBKUS33',
-        });
-      } catch (error) {
-        setMessage({ type: 'error', text: 'Failed to load account settings.' });
+      } catch {
+        if (active) setMessage({ type: 'error', text: 'Unable to load account settings.' });
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     }
-
-    fetchSettings();
+    load();
+    return () => { active = false; };
   }, []);
 
-  // Clear Status Message After 4 Seconds
   useEffect(() => {
-    if (message.text) {
-      const timer = setTimeout(() => setMessage({ type: '', text: '' }), 4000);
-      return () => clearTimeout(timer);
-    }
+    if (message.type !== 'success') return;
+    const timer = setTimeout(() => setMessage({ type: '', text: '' }), 4000);
+    return () => clearTimeout(timer);
   }, [message]);
 
-  // 2. Save Profile Handler
-  const handleSaveProfile = async (e) => {
-    e.preventDefault();
+  async function save(action, successText) {
+    if (isSaving || !profile) return false;
     setIsSaving(true);
     setMessage({ type: '', text: '' });
-
     try {
-      // TODO: Connect to Database (API Route / Server Action)
-      // await fetch('/api/user/profile', { method: 'PUT', body: JSON.stringify(profile) });
-
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      setMessage({ type: 'success', text: 'Profile updated successfully!' });
-    } catch (error) {
-      setMessage({ type: 'error', text: 'Failed to update profile. Please try again.' });
+      const result = await action();
+      if (!result?.success) {
+        setMessage({ type: 'error', text: result?.error || 'Unable to save changes.' });
+        return false;
+      }
+      setMessage({ type: 'success', text: successText });
+      return true;
+    } catch {
+      setMessage({ type: 'error', text: 'Unable to save changes. Please try again.' });
+      return false;
     } finally {
       setIsSaving(false);
     }
-  };
+  }
 
-  // 3. Save Payout Details Handler
-  const handleSavePayout = async (e) => {
+  function handleSaveProfile(e) {
     e.preventDefault();
-    setIsSaving(true);
-    setMessage({ type: '', text: '' });
+    if (!profile) return;
+    return save(() => updateAffiliateProfile(undefined, {
+      fullName: profile.name, phone: profile.phone
+    }), 'Profile updated successfully!');
+  }
 
-    try {
-      // TODO: Connect to Database (API Route / Server Action)
-      // await fetch('/api/user/payout', { method: 'PUT', body: JSON.stringify(payout) });
-
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      setMessage({ type: 'success', text: 'Payout settings saved successfully!' });
-    } catch (error) {
-      setMessage({ type: 'error', text: 'Failed to save payout details.' });
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // 4. Update Password Handler
-  const handleUpdatePassword = async (e) => {
+  async function handleUpdatePassword(e) {
     e.preventDefault();
-    setMessage({ type: '', text: '' });
-
-    if (security.newPassword !== security.confirmPassword) {
-      setMessage({ type: 'error', text: 'New passwords do not match!' });
+    if (security.newPassword !== security.confirmPassword || security.newPassword.length < 8) {
+      setMessage({ type: 'error', text: 'Passwords must match and contain at least 8 characters.' });
       return;
     }
-
-    if (security.newPassword.length < 8) {
-      setMessage({ type: 'error', text: 'Password must be at least 8 characters long.' });
-      return;
-    }
-
-    setIsSaving(true);
-
-    try {
-      // TODO: Connect to Database / Auth Provider (e.g. Supabase Auth / NextAuth / Custom DB)
-      // await fetch('/api/user/password', { method: 'POST', body: JSON.stringify(security) });
-
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      setMessage({ type: 'success', text: 'Password updated successfully!' });
+    if (await save(() => changeAffiliatePassword(security.currentPassword, security.newPassword),
+      'Password updated successfully!')) {
       setSecurity({ currentPassword: '', newPassword: '', confirmPassword: '' });
-    } catch (error) {
-      setMessage({ type: 'error', text: 'Failed to update password. Check your current password.' });
-    } finally {
-      setIsSaving(false);
     }
-  };
+  }
 
   if (isLoading) {
     return (
@@ -177,6 +112,7 @@ export default function SettingsPage() {
       {/* Global Status Alert Banner */}
       {message.text && (
         <div
+          role="status"
           className={`p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${
             message.type === 'success'
               ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
@@ -195,6 +131,7 @@ export default function SettingsPage() {
       {/* Navigation Tabs */}
       <div className="flex border-b border-slate-200 gap-6 text-xs font-bold overflow-x-auto">
         <button
+          disabled={isSaving}
           onClick={() => setActiveTab('profile')}
           className={`pb-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'profile'
@@ -206,6 +143,7 @@ export default function SettingsPage() {
         </button>
 
         <button
+          disabled={isSaving}
           onClick={() => setActiveTab('payout')}
           className={`pb-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'payout'
@@ -217,6 +155,7 @@ export default function SettingsPage() {
         </button>
 
         <button
+          disabled={isSaving}
           onClick={() => setActiveTab('security')}
           className={`pb-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'security'
@@ -229,9 +168,10 @@ export default function SettingsPage() {
       </div>
 
       {/* TAB 1: PROFILE */}
-      {activeTab === 'profile' && (
+      {activeTab === 'profile' && profile && (
         <form onSubmit={handleSaveProfile} className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
           <h2 className="text-sm font-bold text-slate-900">Personal Information</h2>
+          <p className="text-xs text-slate-500">Email and website changes are not available here.</p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div>
@@ -240,6 +180,7 @@ export default function SettingsPage() {
                 id="fullName"
                 type="text"
                 required
+                disabled={isSaving}
                 value={profile.name}
                 onChange={(e) => setProfile({ ...profile, name: e.target.value })}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
@@ -253,7 +194,7 @@ export default function SettingsPage() {
                 type="email"
                 required
                 value={profile.email}
-                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+                disabled
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
               />
             </div>
@@ -262,7 +203,9 @@ export default function SettingsPage() {
               <label htmlFor="phone" className="block font-semibold text-slate-700 mb-1">Phone Number</label>
               <input
                 id="phone"
-                type="text"
+                type="tel"
+                required
+                disabled={isSaving}
                 value={profile.phone}
                 onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
@@ -274,8 +217,9 @@ export default function SettingsPage() {
               <input
                 id="website"
                 type="url"
-                value={profile.website}
-                onChange={(e) => setProfile({ ...profile, website: e.target.value })}
+                value=""
+                placeholder="Not available"
+                disabled
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
               />
             </div>
@@ -284,7 +228,7 @@ export default function SettingsPage() {
           <div className="pt-2 flex justify-end">
             <button
               type="submit"
-              disabled={isSaving}
+              disabled={isSaving || !profile}
               className="bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white font-semibold text-xs py-2.5 px-5 rounded-xl flex items-center gap-1.5 transition-all shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isSaving ? (
@@ -303,15 +247,16 @@ export default function SettingsPage() {
 
       {/* TAB 2: PAYOUT DETAILS */}
       {activeTab === 'payout' && (
-        <form onSubmit={handleSavePayout} className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
+        <form onSubmit={e => e.preventDefault()} className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
           <h2 className="text-sm font-bold text-slate-900">Payout Method Selection</h2>
+          <p className="text-xs text-slate-500">Payout account editing is unavailable until secure verification is connected. Do not enter payment details here.</p>
 
           <div className="grid grid-cols-2 gap-4">
             <button
               type="button"
-              onClick={() => setPayout({ ...payout, method: 'paypal' })}
+              onClick={() => setPayoutMethod('paypal')}
               className={`p-4 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer ${
-                payout.method === 'paypal'
+                payoutMethod === 'paypal'
                   ? 'border-purple-600 bg-purple-50/50 text-purple-700'
                   : 'border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
@@ -321,9 +266,9 @@ export default function SettingsPage() {
 
             <button
               type="button"
-              onClick={() => setPayout({ ...payout, method: 'bank' })}
+              onClick={() => setPayoutMethod('bank')}
               className={`p-4 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer ${
-                payout.method === 'bank'
+                payoutMethod === 'bank'
                   ? 'border-purple-600 bg-purple-50/50 text-purple-700'
                   : 'border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
@@ -332,15 +277,14 @@ export default function SettingsPage() {
             </button>
           </div>
 
-          {payout.method === 'paypal' ? (
+          {payoutMethod === 'paypal' ? (
             <div className="space-y-3 text-xs">
               <label htmlFor="paypalEmail" className="block font-semibold text-slate-700">PayPal Email Address</label>
               <input
                 id="paypalEmail"
                 type="email"
-                required
-                value={payout.paypalEmail}
-                onChange={(e) => setPayout({ ...payout, paypalEmail: e.target.value })}
+                disabled
+                value=""
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
               />
             </div>
@@ -351,9 +295,8 @@ export default function SettingsPage() {
                 <input
                   id="bankName"
                   type="text"
-                  required
-                  value={payout.bankName}
-                  onChange={(e) => setPayout({ ...payout, bankName: e.target.value })}
+                  disabled
+                value=""
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
                 />
               </div>
@@ -363,9 +306,8 @@ export default function SettingsPage() {
                 <input
                   id="accountNumber"
                   type="text"
-                  required
-                  value={payout.accountNumber}
-                  onChange={(e) => setPayout({ ...payout, accountNumber: e.target.value })}
+                  disabled
+                value=""
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
                 />
               </div>
@@ -375,9 +317,8 @@ export default function SettingsPage() {
                 <input
                   id="swiftCode"
                   type="text"
-                  required
-                  value={payout.swiftCode}
-                  onChange={(e) => setPayout({ ...payout, swiftCode: e.target.value })}
+                  disabled
+                value=""
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
                 />
               </div>
@@ -387,25 +328,17 @@ export default function SettingsPage() {
           <div className="pt-2 flex justify-end">
             <button
               type="submit"
-              disabled={isSaving}
+              disabled
               className="bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white font-semibold text-xs py-2.5 px-5 rounded-xl flex items-center gap-1.5 transition-all shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {isSaving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" /> Saving...
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" /> Save Payout Info
-                </>
-              )}
+              <Save className="w-4 h-4" /> Save Payout Info
             </button>
           </div>
         </form>
       )}
 
       {/* TAB 3: SECURITY */}
-      {activeTab === 'security' && (
+      {activeTab === 'security' && profile && (
         <form onSubmit={handleUpdatePassword} className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
           <h2 className="text-sm font-bold text-slate-900">Change Password</h2>
 
@@ -415,8 +348,10 @@ export default function SettingsPage() {
               <input
                 id="currentPassword"
                 type="password"
+                autoComplete="current-password"
                 required
                 placeholder="••••••••"
+                disabled={isSaving}
                 value={security.currentPassword}
                 onChange={(e) => setSecurity({ ...security, currentPassword: e.target.value })}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
@@ -428,8 +363,11 @@ export default function SettingsPage() {
               <input
                 id="newPassword"
                 type="password"
+                autoComplete="new-password"
+                minLength={8}
                 required
                 placeholder="••••••••"
+                disabled={isSaving}
                 value={security.newPassword}
                 onChange={(e) => setSecurity({ ...security, newPassword: e.target.value })}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
@@ -441,8 +379,11 @@ export default function SettingsPage() {
               <input
                 id="confirmPassword"
                 type="password"
+                autoComplete="new-password"
+                minLength={8}
                 required
                 placeholder="••••••••"
+                disabled={isSaving}
                 value={security.confirmPassword}
                 onChange={(e) => setSecurity({ ...security, confirmPassword: e.target.value })}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 focus:outline-none focus:border-purple-600 focus:bg-white text-slate-800 transition-all"
@@ -453,7 +394,7 @@ export default function SettingsPage() {
           <div className="pt-2 flex justify-end">
             <button
               type="submit"
-              disabled={isSaving}
+              disabled={isSaving || !profile}
               className="bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white font-semibold text-xs py-2.5 px-5 rounded-xl flex items-center gap-1.5 transition-all shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isSaving ? (

@@ -1,14 +1,10 @@
-export type UserRole = 'super_admin' | 'admin' | 'vendor' | 'affiliate' | 'customer';
+export type UserRole = 'super_admin' | 'superadmin' | 'admin' | 'vendor' | 'affiliate' | 'affiliater' | 'customer';
 
 export interface Profile {
   id: string;
   email?: string;
   role?: UserRole;
+  status?: string;
 }
 
-/**
- * Check if user has Super Admin role
- */
-export function isSuperAdmin(profile: Profile | null | undefined): boolean {
-  return profile?.role === 'super_admin';
-}
+export { hasRole, requiresAdminMFA, authorizedDestination, isSuperAdmin, isApprovedVendor, getAccount, getApprovedAffiliate, isActiveCustomer, getVendorStatus, isAuthorizedSuperAdmin, portalHome } from './permissions-core.js';

@@ -1,0 +1,27 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import Link from 'next/link';
+import {createClient} from '@/lib/supabase/client';
+import {isUuid} from '@/lib/vendor-catalogue-input';
+const button='rounded-lg border px-3 py-2 text-sm disabled:opacity-50';
+const checks={vendor_valid:'Active vendor',category_valid:'Active category',currency_valid:'Active PKR currency',details_valid:'Product information',inventory_valid:'Available stock',images_valid:'Registered and server-validated images'};
+export default function ProductPublication(){
+ const [rows,setRows]=useState(null),[next,setNext]=useState(null),[detail,setDetail]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const db=useRef(null),lock=useRef(false);
+ async function rpc(name,args){const {data,error}=await db.current.rpc(name,args);if(error)throw new Error(error.code==='42501'?'Active superadmin MFA session required.':error.code==='40001'?'Product changed. Review the latest version before publishing.':'Operation not confirmed. Refresh and review before retrying.');return data;}
+ async function load(after=null){const data=await rpc('cp_admin_product_queue',{p_after:after});if(!Array.isArray(data)||data.length>51||data.some(p=>!isUuid(p.id)))throw new Error('Invalid queue response.');setRows(data.slice(0,50));setNext(data.length===51?data[49].id:null);}
+ async function open(id){setDetail(null);const data=await rpc('get_product_publication_readiness',{p_product_id:id});if(data?.product_id!==id||typeof data.ready!=='boolean'||!data.snapshot?.product||!Array.isArray(data.snapshot.images)||!/^[0-9a-f]{64}$/.test(data.review_token||''))throw new Error('Review snapshot not confirmed.');setDetail(data);}
+ async function run(task){if(lock.current)return;lock.current=true;setBusy(true);setMessage('');try{await task();}catch(e){setMessage(e.message||'Operation not confirmed.');}finally{lock.current=false;setBusy(false);}}
+ useEffect(()=>{db.current=createClient();run(()=>load());},[]);
+ async function decide(publish){const id=detail?.product_id;if(!isUuid(id)|| (publish&&detail.ready!==true))return;if(!window.confirm(publish?'Publish this reviewed product?':'Withdraw this product from public sale?'))return;
+ await run(async()=>{const result=await rpc('set_product_publication',{p_product_id:id,p_publish:publish,p_expected_review_token:publish?detail.review_token:null});if(result?.product_id!==id||result.status!==(publish?'published':'withdrawn'))throw new Error('Decision not confirmed. Reload before retrying.');setDetail(null);setMessage(publish?'Publication recorded.':'Product withdrawn.');await load();});}
+ const product=detail?.snapshot?.product;
+ return <main className="mx-auto max-w-6xl space-y-5 p-6"><Link href="/superadmin/catalogue" className="underline text-sm">Catalogue administration</Link><header><h1 className="text-xl font-bold">Product publication centre</h1><p className="text-sm text-slate-600">Review managed product drafts and published listings.</p></header>
+ {message&&<p role="status" className="rounded border p-3 text-sm">{message}</p>}{busy&&<p role="status" className="text-sm">Loading…</p>}
+ <section className="rounded-xl border p-4 space-y-3"><div className="flex gap-2"><button className={button} disabled={busy} onClick={()=>run(()=>load())}>Refresh / first page</button>{next&&<button className={button} disabled={busy} onClick={()=>run(()=>load(next))}>Next page</button>}</div>
+ {rows&&rows.length===0&&<p className="text-sm text-slate-600">No managed products in the catalogue yet.</p>}{rows?.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-3 border-t pt-3"><div><p className="font-semibold">{p.title}</p><p className="text-xs text-slate-600">{p.sku} · {p.currency} {p.price} · {p.is_approved===true?'Approved':'Draft'}</p></div><button className={button} disabled={busy} onClick={()=>run(()=>open(p.id))}>Review details</button></div>)}</section>
+ {product&&<section className="space-y-4 rounded-xl border p-4"><div><h2 className="text-lg font-bold">{product.title}</h2><p className="text-sm">SKU: {product.sku} · {product.currency} {product.price}</p><p className="whitespace-pre-wrap break-words text-sm">{product.description}</p></div><div className="grid gap-2 sm:grid-cols-2">{Object.entries(checks).map(([k,label])=><p key={k} className="rounded border p-2 text-sm">{label}: <strong>{detail.snapshot[k]===true?'Passed':'Requires attention'}</strong></p>)}</div><p className="text-sm">Available stock: {detail.snapshot.inventory?detail.snapshot.inventory.stock-detail.snapshot.inventory.reserved_quantity:'Not recorded'}</p>
+ <div className="grid gap-3 sm:grid-cols-3">{detail.snapshot.images.map(img=><figure key={img.image_id} className="rounded border p-2"><img className="aspect-square w-full object-contain" alt={img.alt_text||'Product image'} src={`/api/admin/product-image-preview?productId=${product.id}&imageId=${img.image_id}`}/><figcaption className="text-xs">{img.is_main?'Primary · ':''}{img.valid===true?'Validated':'Requires validated upload'}</figcaption></figure>)}</div>
+ <div className="flex gap-2">{product.is_approved===true?<button className={button} disabled={busy} onClick={()=>decide(false)}>Withdraw listing</button>:<button className={`${button} bg-purple-800 text-white`} disabled={busy||detail.ready!==true} onClick={()=>decide(true)}>Approve and publish</button>}<button className={button} disabled={busy} onClick={()=>run(()=>open(product.id))}>Refresh review</button></div></section>}
+ </main>;
+}

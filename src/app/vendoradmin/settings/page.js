@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Store,
   User,
@@ -52,7 +52,7 @@ function ToggleSwitch({ checked, onChange }) {
       type="button"
       role="switch"
       aria-checked={checked}
-      onClick={() => onChange(!checked)}
+      disabled
       className={`relative w-10 h-5.5 rounded-full transition-colors shrink-0 ${
         checked ? 'bg-slate-900' : 'bg-slate-200'
       }`}
@@ -67,8 +67,11 @@ function ToggleSwitch({ checked, onChange }) {
 }
 
 export default function SettingsPage() {
-  const { vendorData, updateStoreSettings } = useVendor();
-  const { showToast } = useVendorData();
+  const { vendorData, updateStoreSettings, loading, error: vendorError } = useVendor();
+  const { triggerToast } = useVendorData();
+  const busy = useRef(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   const [activeTab, setActiveTab] = useState(0);
   const [formState, setFormState] = useState(DEFAULT_FORM_STATE);
@@ -85,10 +88,6 @@ export default function SettingsPage() {
         contactName: vendorData.contactName ?? prev.contactName,
         supportEmail: vendorData.supportEmail ?? prev.supportEmail,
         description: vendorData.description ?? prev.description,
-        bankName: vendorData.bankName ?? prev.bankName,
-        accountTitle: vendorData.accountTitle ?? prev.accountTitle,
-        accountNumber: vendorData.accountNumber ?? prev.accountNumber,
-        walletNumber: vendorData.walletNumber ?? prev.walletNumber,
         flatShippingRate: vendorData.flatShippingRate ?? prev.flatShippingRate,
         freeShippingThreshold: vendorData.freeShippingThreshold ?? prev.freeShippingThreshold,
         estimatedDeliveryDays: vendorData.estimatedDeliveryDays ?? prev.estimatedDeliveryDays,
@@ -108,25 +107,30 @@ export default function SettingsPage() {
   };
 
   const handleSave = async () => {
+    if (busy.current || !vendorData || activeTab !== 0) return;
+    busy.current = true;
     setIsSaving(true);
     setSaveStatus(null);
-
-    const { error } = await updateStoreSettings(formState);
-
-    setIsSaving(false);
-    setSaveStatus(error ? 'error' : 'success');
-    window.setTimeout(() => setSaveStatus(null), 3000);
-
-    if (error) {
-      showToast?.('Failed to save preferences. Please try again.', 'error');
-    } else {
-      showToast?.('Preferences saved successfully', 'success');
+    try {
+      const result = await updateStoreSettings({ storeName: formState.storeName, contactName: formState.contactName });
+      const failed = !result || Boolean(result.error);
+      setSaveStatus(failed ? 'error' : 'success');
+      triggerToast(failed ? result?.error?.message || 'Save failed.' : 'Store name and contact name saved.', failed ? 'error' : 'success');
+    } catch { setSaveStatus('error'); triggerToast('Save failed.', 'error'); }
+    finally {
+      busy.current = false;
+      setIsSaving(false);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setSaveStatus(null), 3000);
     }
   };
 
+  if (loading) return <div className="min-h-[400px] flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-blue-600" /></div>;
+  if (!vendorData) return <p role="alert" className="p-4 text-sm text-red-700">{vendorError?.message || 'Could not load vendor settings.'}</p>;
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-12">
-      {/* Header */}
+      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Only store name and contact name can be saved. Payment details, shipping settings and email preferences are unavailable until secure persistence is configured.</p>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Store Settings</h1>
@@ -136,7 +140,7 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || activeTab !== 0}
             className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-6 py-2.5 rounded-xl text-xs flex items-center gap-2 transition-all shadow-sm disabled:opacity-60"
           >
             {isSaving ? (
@@ -145,13 +149,13 @@ export default function SettingsPage() {
               </>
             ) : (
               <>
-                <Save className="w-4 h-4" /> Save Preferences
+                <Save className="w-4 h-4" /> Save Store Details
               </>
             )}
           </button>
           {saveStatus === 'success' && (
             <span className="text-[10px] font-bold text-emerald-600 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" /> Preferences saved
+              <CheckCircle2 className="w-3 h-3" /> Store details saved
             </span>
           )}
           {saveStatus === 'error' && (
@@ -190,6 +194,7 @@ export default function SettingsPage() {
                     <input
                       type="text"
                       value={formState.storeName}
+                        disabled={isSaving}
                       onChange={handleChange('storeName')}
                       className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
                     />
@@ -204,6 +209,7 @@ export default function SettingsPage() {
                       <input
                         type="text"
                         value={formState.contactName}
+                        disabled={isSaving}
                         onChange={handleChange('contactName')}
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
                       />
@@ -216,6 +222,7 @@ export default function SettingsPage() {
                       <input
                         type="email"
                         value={formState.supportEmail}
+                        disabled
                         onChange={handleChange('supportEmail')}
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
                       />
@@ -228,6 +235,7 @@ export default function SettingsPage() {
                   <textarea
                     rows="4"
                     value={formState.description}
+                        disabled
                     onChange={handleChange('description')}
                     className="w-full p-4 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-slate-900 outline-none"
                   />
@@ -237,7 +245,7 @@ export default function SettingsPage() {
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Store Website / Link</label>
                   <div className="relative">
                     <Globe className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input type="url" defaultValue="https://criticpick.com/store/beauty-outlet" className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-0 outline-none text-slate-500 cursor-not-allowed" readOnly />
+                    <input type="url" value="" placeholder="Store URL unavailable" className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-0 outline-none text-slate-500 cursor-not-allowed" readOnly />
                   </div>
                 </div>
               </div>
@@ -257,6 +265,7 @@ export default function SettingsPage() {
                       <input
                         type="text"
                         value={formState.bankName}
+                        disabled
                         onChange={handleChange('bankName')}
                         placeholder="e.g. HBL, Meezan Bank"
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
@@ -270,6 +279,7 @@ export default function SettingsPage() {
                       <input
                         type="text"
                         value={formState.accountTitle}
+                        disabled
                         onChange={handleChange('accountTitle')}
                         placeholder="Name on the account"
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
@@ -285,6 +295,7 @@ export default function SettingsPage() {
                     <input
                       type="text"
                       value={formState.accountNumber}
+                        disabled
                       onChange={handleChange('accountNumber')}
                       placeholder="PKXX XXXX XXXX XXXX XXXX XXXX"
                       className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
@@ -299,6 +310,7 @@ export default function SettingsPage() {
                     <input
                       type="tel"
                       value={formState.walletNumber}
+                        disabled
                       onChange={handleChange('walletNumber')}
                       placeholder="03XX XXXXXXX"
                       className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
@@ -322,6 +334,7 @@ export default function SettingsPage() {
                       <input
                         type="number"
                         value={formState.flatShippingRate}
+                        disabled
                         onChange={handleChange('flatShippingRate')}
                         placeholder="250"
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
@@ -335,6 +348,7 @@ export default function SettingsPage() {
                       <input
                         type="number"
                         value={formState.freeShippingThreshold}
+                        disabled
                         onChange={handleChange('freeShippingThreshold')}
                         placeholder="5000"
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
@@ -350,6 +364,7 @@ export default function SettingsPage() {
                     <input
                       type="text"
                       value={formState.estimatedDeliveryDays}
+                        disabled
                       onChange={handleChange('estimatedDeliveryDays')}
                       placeholder="e.g. 2-4 days"
                       className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"

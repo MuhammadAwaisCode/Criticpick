@@ -35,6 +35,10 @@
  *      You (or the business owner) need to pick ONE qualification model before this goes to production —
  *      Doc D itself flags several numbers as open placeholders (see OPEN_DECISIONS at the bottom).
  *
+ * CEO amendment: Silver requires 25 active direct partners, each with at least PKR 6,000
+ * in eligible personal sales every month. The older qualification figures above are historical.
+ * The legacy PV/GV model must not be used to bypass this requirement.
+ *
  * Everything else below (4-rank structure, breakaway logic, override %s, 365-day attribution,
  * refund/pending handling, payout cap) is consistent across the documents that mention it.
  * ============================================================================
@@ -60,7 +64,7 @@ const RANK_TIERS = {
     level: 2,
     personalCommissionRate: 0.06,      // 6.00% on own direct sales
     tier2OverrideRate: 0.01,           // 1.00% on total group sales
-    tier2OverrideAppliesToGroupSizeRange: [100, 500], // override only active while group is 100–500 members (Doc A)
+    tier2OverrideAppliesToGroupSizeRange: [25, 500], // Active direct partners, not registered headcount
     tier3OverrideRate: 0.0,
   },
   GOLD: {
@@ -110,12 +114,12 @@ function getCommissionableBase(orderAmount, platformFeeRate = null) {
 // --- Model 1: Headcount-based qualification (Doc A + Doc D — treated as primary/default) ---
 const QUALIFICATION_HEADCOUNT = {
   BASIC:   { requirement: 'Default rank upon registration + KYC completion', directsRequired: 0 },
-  SILVER:  { requirement: 'Personal downline network reaches 100 directly-registered affiliates', directsRequired: 100 },
+  SILVER:  { requirement: 'At least 25 direct partners individually qualify as active every month', directsRequired: 25 },
   GOLD:    { requirement: '5 directly-sponsored affiliates who EACH independently qualify Silver', directsAtRequiredRank: { rank: 'SILVER', count: 5 } },
   DIAMOND: { requirement: '10 directly-sponsored affiliates who EACH independently qualify Gold', directsAtRequiredRank: { rank: 'GOLD', count: 10 } },
 };
 
-// --- Model 2: PV/GV currency-based qualification (Doc C only — conflicts with Model 1's Silver figure) ---
+// --- Legacy model 2: retained for compatibility; not authoritative for the updated Silver policy ---
 const QUALIFICATION_PV_GV = {
   BASIC:   { pv: 3000,  gv: 0,       activeDirects: 0 },  // PKR
   SILVER:  { pv: 5000,  gv: 20000,   activeDirects: 3 },
@@ -124,14 +128,14 @@ const QUALIFICATION_PV_GV = {
 };
 // PV = Personal Volume: net commissionable value from affiliate's own direct sales in a calendar month.
 // GV = Group Volume: cumulative net commissionable value of entire downline network in a calendar month (incl. own PV).
-// "Active" direct = a Tier-2 affiliate who generates >= PKR 500 PV in the evaluation month.
+// Active direct = a directly sponsored affiliate with at least PKR 6,000 in eligible monthly personal sales (delivered sales net of refunds, not platform service fees).
 
 // --- Other rules present across the documents ---
 const OTHER_RULES = {
   minimumPersonalSalesPerRankPerMonth: 15000, // PKR, Doc D — placeholder, needs sign-off (see OPEN_DECISIONS)
   linkAttributionDays: 365,                   // Doc A, C, D all agree — resets on every new click (Doc D)
   rankMaintenance: 'Re-evaluated monthly. 2 consecutive months below qualifying threshold => soft-demote one rank (rates change, tree/relationships unaffected).', // Doc D
-  activeDirectMinimumPV: 500, // PKR/month, Doc C
+  activeDirectMinimumPV: 6000, // PKR/month; CEO-approved eligible personal sales threshold
   uplineBinding: 'Permanent and non-transferable once set at registration; changeable only via Diamond breakaway.', // Doc A, D
   selfDealingRules: 'Self-referral, fake accounts, and refunded/cancelled orders must NOT generate commission.', // Doc D
 };
@@ -170,7 +174,7 @@ const PAYOUT_CONTROL_CONFIG = {
  * Determines whether a given affiliate falls within an upline's override-eligible group,
  * per the per-rank rules in RANK_TIERS.
  *
- * @param {Object} upline    { rank, groupSize } — groupSize only relevant for SILVER
+ * @param {Object} upline    { rank, activeDirectCount } — Silver requires a trusted, server-calculated monthly count
  * @param {Object} referred  { rank }             — the affiliate whose sale is being evaluated
  * @returns {{ rate: number, label: string }|null}
  */
@@ -178,7 +182,7 @@ function getOverrideRuleForUpline(upline, referred) {
   switch (upline.rank) {
     case 'SILVER': {
       const [min, max] = RANK_TIERS.SILVER.tier2OverrideAppliesToGroupSizeRange;
-      if (upline.groupSize >= min && upline.groupSize <= max) {
+      if (Number.isSafeInteger(upline.activeDirectCount) && upline.activeDirectCount >= min && upline.activeDirectCount <= max) {
         return { rate: RANK_TIERS.SILVER.tier2OverrideRate, label: 'Silver group override' };
       }
       return null;
@@ -211,7 +215,7 @@ function getOverrideRuleForUpline(upline, referred) {
  *
  * @param {number} orderAmount         Gross value of the order
  * @param {Object[]} referralTree      Ordered upline chain for the affiliate who made the sale, root-last-or-first
- *                                      doesn't matter — each entry: { affiliateId, rank, groupSize?, isFormerSponsor? }
+ *                                      doesn't matter — each entry: { affiliateId, rank, activeDirectCount?, isFormerSponsor? }
  *                                      referralTree[0] is the affiliate who actually made the direct sale.
  * @param {string} userRank            Rank of the affiliate who made the direct sale (referralTree[0].rank)
  * @param {Object} [options]
@@ -336,10 +340,30 @@ const OPEN_DECISIONS = [
   'Leadership override % for broken-away trees (recommended range: 0.25%–0.5%)',
   'Max total monthly payout cap % of service fee revenue (recommended range: 35%–45%)',
   'Whether China-market affiliates use single-tier-only compensation until a direct-selling license is secured',
-  'Which qualification model is authoritative: headcount-based (Doc A/D) vs PV/GV currency-based (Doc C) — they conflict on Silver\'s requirement',
+  'Confirm monthly period boundaries, rank retention, the personal-sales promotion alternative, and migrate legacy qualification callers to the active-direct policy',
 ];
 
+// Documented personal sale rates only. Rank assignment and commission bases
+// require independent approval and are never inferred from recruitment.
+function directSaleRates(rank) {
+  switch (rank) {
+    case 'STARTER': case 'SILVER': return { cod: 6, prepaid: 8 };
+    case 'GOLD': return { cod: 10, prepaid: 12 };
+    case 'DIAMOND': return { cod: 15, prepaid: 17 };
+    default: return null;
+  }
+}
+
+function referralAttributionDays(setting) {
+  if (setting === undefined) return OTHER_RULES.linkAttributionDays;
+  if (typeof setting !== 'string' || !/^[1-9]\d*$/.test(setting)) return null;
+  const days = Number(setting);
+  return Number.isSafeInteger(days) ? days : null;
+}
+
 module.exports = {
+  directSaleRates,
+  referralAttributionDays,
   RANK_TIERS,
   COMMISSION_BASE_MODE,
   getCommissionableBase,

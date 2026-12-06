@@ -1,11 +1,13 @@
+import 'server-only';
 import { redirect } from 'next/navigation';
-import { getAccount } from './permissions';
+import { getAccount, authorizedDestination } from './permissions.js';
 import { createClient } from './supabase/server';
-
 const signIn = { admin: '/signin?role=admin', vendor: '/signin/vendor', customer: '/signin/customer', affiliate: '/signin/affiliater' };
-
 export async function guardPortal(role) {
-  const account = await getAccount(createClient());
+  const db = await createClient();
+  const account = await getAccount(db);
   if (!account) redirect(signIn[role] || '/signin');
-  if (role !== 'account' && account.role !== role) redirect('/');
+  const destination = await authorizedDestination(db, account, role);
+  if (destination === '/account/mfa') redirect(destination);
+  if (!destination) redirect('/');
 }

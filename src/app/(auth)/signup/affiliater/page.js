@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRef, useState } from 'react';
+import { affiliateVerificationRedirect, verificationInput } from '@/lib/email-verification';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { isValidPhoneNumber, parsePhoneNumber } from 'libphonenumber-js';
+import { parsePhoneNumber } from 'libphonenumber-js';
 import {
   User,
   Mail,
@@ -32,7 +32,6 @@ const COUNTRIES = allCountriesData.map((c) => {
 });
 
 export default function AffiliaterSignUp() {
-  const router = useRouter();
   const supabase = createClient();
 
   const [avatarImage, setAvatarImage] = useState(null);
@@ -53,7 +52,7 @@ export default function AffiliaterSignUp() {
   const [authError, setAuthError] = useState('');
   const [authSuccess, setAuthSuccess] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const submitLock = useRef(false);
 
   // Password Visibility Toggles
   const [showPassword, setShowPassword] = useState(false);
@@ -61,163 +60,95 @@ export default function AffiliaterSignUp() {
 
   const handleAvatarChange = (e) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        setErrors((prev) => ({ ...prev, avatar: 'Image size must be under 2MB' }));
-        return;
-      }
-      setErrors((prev) => ({ ...prev, avatar: undefined }));
-      const reader = new FileReader();
-      reader.onload = (event) => setAvatarImage(event.target?.result);
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setErrors(prev => ({ ...prev, avatar: 'Choose a JPG, PNG or WebP image under 2MB.' }));
+      return;
     }
+    setErrors(prev => ({ ...prev, avatar: undefined }));
+    const reader = new FileReader();
+    reader.onload = () => setAvatarImage(reader.result);
+    reader.onerror = () => setErrors(prev => ({ ...prev, avatar: 'Unable to preview image.' }));
+    reader.readAsDataURL(file);
   };
 
   const avatarLetter = (form.firstName || form.email || '').trim().charAt(0).toUpperCase() || '?';
 
   const validate = () => {
     const nextErrors = {};
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    if (form.firstName.trim().length <= 1) nextErrors.firstName = 'Name must be at least 2 characters';
-
-    if (!form.phone.trim()) {
-      nextErrors.phone = 'Phone number is required';
-    } else {
-      try {
-        const isValid = isValidPhoneNumber(form.phone, form.countryIso);
-        if (!isValid) {
-          nextErrors.phone = 'Invalid number for selected country';
-        }
-      } catch (error) {
-        nextErrors.phone = 'Invalid phone format';
-      }
+    let phone;
+    if (form.firstName.trim().length < 2) nextErrors.firstName = 'Name must be at least 2 characters';
+    try {
+      phone = parsePhoneNumber(form.phone, form.countryIso);
+      if (!phone.isValid() || phone.country !== form.countryIso) throw new Error();
+    } catch {
+      nextErrors.phone = 'Invalid number for selected country';
     }
-
-    if (!emailRegex.test(form.email)) nextErrors.email = 'Valid email address is required';
+    if (!verificationInput(form.email)) nextErrors.email = 'Valid email address is required';
     if (form.password.length < 8) nextErrors.password = 'Password must be at least 8 characters';
     if (form.confirmPassword !== form.password) nextErrors.confirmPassword = 'Passwords do not match';
-    if (!form.country) nextErrors.country = 'Please select your country';
-
+    if (!['PK', 'US', 'UK', 'IN', 'AE'].includes(form.country)) nextErrors.country = 'Please select your country';
     setErrors(nextErrors);
     setAuthError('');
-    return Object.keys(nextErrors).length === 0;
-  };
-
-  const normalizeAuthError = (err) => {
-    if (!err) return 'An unexpected error occurred during registration.';
-    if (typeof err === 'string') return err;
-    if (err instanceof Error) return err.message || err.toString();
-    if (typeof err === 'object') {
-      const candidate = err.message || err.error_description || err.hint || err.details || err.error || err.msg;
-      if (candidate && typeof candidate === 'string' && candidate.trim()) return candidate;
-    }
-    return 'Registration failed. Please check your details and try again.';
+    return Object.keys(nextErrors).length === 0 ? phone.number : null;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validate() || !form.terms) return;
-
-    setIsSubmitting(true);
-    setAuthError('');
+    if (submitLock.current || isSubmitting || !form.terms) return;
     setAuthSuccess('');
-
-    let fullPhoneNumber = '';
+    const phone = validate();
+    if (!phone) return;
+    submitLock.current = true;
+    setIsSubmitting(true);
     try {
-      const parsedPhone = parsePhoneNumber(form.phone, form.countryIso);
-      fullPhoneNumber = parsedPhone.format('E.164');
-    } catch (err) {
-      fullPhoneNumber = form.phone;
-    }
-
-    const fullName = `${form.firstName.trim()} ${form.lastName.trim()}`.trim();
-    const generatedReferralCode = `${(form.username || form.firstName).toLowerCase().replace(/[^a-z0-9]/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    try {
-      // 🛡️ SECURITY STEP 1: Register with Status Pending
+      const session = await supabase.auth.getSession();
+      if (session.error) throw session.error;
+      if (session.data?.session) {
+        setAuthError('Sign out before registering another account.');
+        return;
+      }
+      const firstName = form.firstName.trim();
+      const lastName = form.lastName.trim();
+      const username = form.username.trim();
+      // Untrusted registration details only. No role, approval, sponsor or referral code is granted here.
       const { data, error } = await supabase.auth.signUp({
-        email: form.email.trim(),
-        password: form.password,
-        options: {
-          data: {
-            full_name: fullName,
-            first_name: form.firstName.trim(),
-            last_name: form.lastName.trim(),
-            phone: fullPhoneNumber,
-            username: form.username.trim(),
-            country: form.country,
-            role: 'affiliate',
-            status: 'pending', // 🔒 LOCKED TO PENDING FOR ADMIN REVIEW
-            referral_code: generatedReferralCode,
-            avatar_url: avatarImage || null,
-          },
-        },
+        email: verificationInput(form.email).email, password: form.password,
+        options: { emailRedirectTo: affiliateVerificationRedirect(window.location.origin), data: {
+          full_name: `${firstName} ${lastName}`.trim(), first_name: firstName, last_name: lastName,
+          phone, username, country: form.country, registration_intent: 'affiliate'
+        } }
       });
-
-      if (error) throw error;
-
-      // 🛡️ SECURITY STEP 2: Kill unapproved session immediately
-      await supabase.auth.signOut();
-
-      setAuthSuccess(
-        '🎉 Affiliate application submitted successfully! Your account is pending Admin Review. You can log in once approved.'
-      );
-
-      // Reset form
-      setForm({
-        firstName: '',
-        lastName: '',
-        countryIso: 'PK',
-        phone: '',
-        username: '',
-        email: '',
-        password: '',
-        confirmPassword: '',
-        country: '',
-        terms: false,
-      });
+      if (error || !data?.user) throw new Error();
+      if (data.session) {
+        const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
+        if (signOutError) throw new Error();
+      }
+      setAuthSuccess('If your registration was accepted, verify your email using the link or code. Affiliate access requires separate approval; this message does not confirm an application record.');
+      setForm({ firstName: '', lastName: '', countryIso: 'PK', phone: '', username: '', email: '', password: '', confirmPassword: '', country: '', terms: false });
       setAvatarImage(null);
-    } catch (err) {
-      console.error('Affiliate Signup Error:', err);
-      setAuthError(normalizeAuthError(err));
+    } catch {
+      setAuthError('Unable to confirm registration. Please check your details or contact support.');
     } finally {
+      submitLock.current = false;
       setIsSubmitting(false);
     }
   };
 
-  const handleGoogleSignUp = async () => {
-    setIsGoogleLoading(true);
-    setAuthError('');
-    try {
-      const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${redirectOrigin}/auth/callback`,
-          queryParams: {
-            role: 'affiliate',
-          },
-        },
-      });
-
-      if (error) throw error;
-    } catch (err) {
-      console.error('Google Signup Error:', err);
-      setAuthError(normalizeAuthError(err) || 'Could not connect to Google authentication.');
-      setIsGoogleLoading(false);
-    }
+  const handleGoogleSignUp = () => {
+    setAuthSuccess('');
+    setAuthError('Google registration is temporarily unavailable until the approval flow is verified.');
   };
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
+    <div className="bg-stone-50 min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
       
       {/* Standard Compact Card (380px Max-Width) */}
-      <div className="bg-white p-6 rounded-2xl shadow-xl w-full max-w-[380px] border border-purple-200 my-4">
+      <div className="bg-white p-5 sm:p-7 rounded-lg shadow-sm w-full max-w-md border border-stone-200 my-4">
         
         {/* Affiliate Badge Header */}
         <div className="flex flex-col items-center mb-3">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[11px] font-semibold mb-3 border border-purple-200">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-semibold mb-3 border border-purple-200">
             <Share2 className="w-3 h-3 text-purple-700" />
             Affiliate Partner Program
           </span>
@@ -238,15 +169,15 @@ export default function AffiliaterSignUp() {
             <input
               type="file"
               id="avatar-upload"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               className="hidden"
               onChange={handleAvatarChange}
-              disabled={isSubmitting || isGoogleLoading}
+              disabled={isSubmitting}
             />
             <label
               htmlFor="avatar-upload"
               className={`absolute bottom-0 right-0 bg-purple-700 text-white p-1.5 rounded-full shadow-md transition flex items-center justify-center ${
-                isSubmitting || isGoogleLoading
+                isSubmitting
                   ? 'opacity-50 cursor-not-allowed'
                   : 'cursor-pointer hover:bg-purple-800 hover:scale-105'
               }`}
@@ -255,6 +186,7 @@ export default function AffiliaterSignUp() {
               <Camera className="w-3 h-3" />
             </label>
           </div>
+          <p className="text-[10px] text-purple-600 mt-1">Photo preview only; saving is temporarily unavailable.</p>
           {errors.avatar && (
             <span className="text-[11px] text-red-500 mt-1 font-medium">{errors.avatar}</span>
           )}
@@ -276,7 +208,7 @@ export default function AffiliaterSignUp() {
         {authSuccess && (
           <div className="mb-3 p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs rounded-lg flex items-start gap-2 shadow-sm">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-            <span className="leading-snug font-medium">{authSuccess}</span>
+            <span className="leading-snug font-medium">{authSuccess} <Link href="/verify-email/affiliate" className="underline">Verify email</Link></span>
           </div>
         )}
 
@@ -285,7 +217,7 @@ export default function AffiliaterSignUp() {
           {/* First & Last Name Grid */}
           <div className="grid grid-cols-2 gap-2 mb-3">
             <div>
-              <label className="block text-[11px] font-semibold text-purple-900 mb-1">First Name</label>
+              <label className="block text-xs font-semibold text-purple-900 mb-1">First Name</label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-purple-400">
                   <User className="w-3 h-3" />
@@ -295,7 +227,7 @@ export default function AffiliaterSignUp() {
                   id="firstName"
                   placeholder="John"
                   value={form.firstName}
-                  disabled={isSubmitting || isGoogleLoading}
+                  disabled={isSubmitting}
                   onChange={(e) => {
                     setForm({ ...form, firstName: e.target.value });
                     setErrors({ ...errors, firstName: '' });
@@ -313,7 +245,7 @@ export default function AffiliaterSignUp() {
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-purple-900 mb-1">Last Name</label>
+              <label className="block text-xs font-semibold text-purple-900 mb-1">Last Name</label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-purple-400">
                   <User className="w-3 h-3" />
@@ -323,9 +255,9 @@ export default function AffiliaterSignUp() {
                   id="lastName"
                   placeholder="Doe"
                   value={form.lastName}
-                  disabled={isSubmitting || isGoogleLoading}
+                  disabled={isSubmitting}
                   onChange={(e) => setForm({ ...form, lastName: e.target.value })}
-                  className="w-full pl-8 pr-2 py-1.5 text-xs border border-purple-200 rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50"
+                  className="w-full pl-8 pr-2 py-1.5 text-base border border-stone-300 rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50"
                 />
               </div>
             </div>
@@ -333,16 +265,16 @@ export default function AffiliaterSignUp() {
 
           {/* Phone Field with Country Code */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Phone Number</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Phone Number</label>
             <div className="flex">
               <select
                 value={form.countryIso}
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   setForm({ ...form, countryIso: e.target.value });
                   setErrors({ ...errors, phone: '' });
                 }}
-                className="w-24 p-1.5 border border-r-0 border-purple-200 rounded-l-lg text-purple-950 bg-purple-50/30 focus:outline-none focus:border-purple-600 disabled:bg-gray-50 cursor-pointer text-[11px] font-semibold"
+                className="w-24 p-1.5 border border-r-0 border-purple-200 rounded-l-lg text-purple-950 bg-purple-50/30 focus:outline-none focus:border-purple-600 disabled:bg-gray-50 cursor-pointer text-xs font-semibold"
               >
                 {COUNTRIES.map((country) => (
                   <option key={country.iso} value={country.iso}>
@@ -360,7 +292,7 @@ export default function AffiliaterSignUp() {
                   id="phone"
                   placeholder="300 1234567"
                   value={form.phone}
-                  disabled={isSubmitting || isGoogleLoading}
+                  disabled={isSubmitting}
                   onChange={(e) => {
                     setForm({ ...form, phone: e.target.value });
                     setErrors({ ...errors, phone: '' });
@@ -378,7 +310,7 @@ export default function AffiliaterSignUp() {
 
           {/* Username Input */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+            <label className="block text-xs font-semibold text-purple-900 mb-1">
               Username (For Referral Link)
             </label>
             <div className="relative">
@@ -390,16 +322,16 @@ export default function AffiliaterSignUp() {
                 id="username"
                 placeholder="johndoe"
                 value={form.username}
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
-                className="w-full pl-9 pr-3 py-2 text-xs border border-purple-200 rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50"
+                className="w-full pl-9 pr-3 py-2 text-base border border-stone-300 rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50"
               />
             </div>
           </div>
 
           {/* Email Input */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Email Address</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Email Address</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Mail className="w-3.5 h-3.5" />
@@ -409,7 +341,7 @@ export default function AffiliaterSignUp() {
                 id="email-input"
                 placeholder="affiliate@domain.com"
                 value={form.email}
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   setForm({ ...form, email: e.target.value });
                   setErrors({ ...errors, email: '' });
@@ -426,7 +358,7 @@ export default function AffiliaterSignUp() {
 
           {/* Password Input */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Password</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Password</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Lock className="w-3.5 h-3.5" />
@@ -436,7 +368,7 @@ export default function AffiliaterSignUp() {
                 id="password"
                 placeholder="Min. 8 characters"
                 value={form.password}
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   setForm({ ...form, password: e.target.value });
                   setErrors({ ...errors, password: '' });
@@ -462,7 +394,7 @@ export default function AffiliaterSignUp() {
 
           {/* Confirm Password Input */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+            <label className="block text-xs font-semibold text-purple-900 mb-1">
               Confirm Password
             </label>
             <div className="relative">
@@ -474,7 +406,7 @@ export default function AffiliaterSignUp() {
                 id="confirmPassword"
                 placeholder="Re-enter password"
                 value={form.confirmPassword}
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   setForm({ ...form, confirmPassword: e.target.value });
                   setErrors({ ...errors, confirmPassword: '' });
@@ -500,7 +432,7 @@ export default function AffiliaterSignUp() {
 
           {/* Country Selection */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Country</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Country</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Globe className="w-3.5 h-3.5" />
@@ -508,7 +440,7 @@ export default function AffiliaterSignUp() {
               <select
                 id="country"
                 value={form.country}
-                disabled={isSubmitting || isGoogleLoading}
+                disabled={isSubmitting}
                 onChange={(e) => {
                   setForm({ ...form, country: e.target.value });
                   setErrors({ ...errors, country: '' });
@@ -540,7 +472,7 @@ export default function AffiliaterSignUp() {
               type="checkbox"
               id="terms"
               checked={form.terms}
-              disabled={isSubmitting || isGoogleLoading}
+              disabled={isSubmitting}
               onChange={(e) => setForm({ ...form, terms: e.target.checked })}
               className="w-3.5 h-3.5 text-purple-600 border-purple-300 rounded focus:ring-purple-500 cursor-pointer disabled:opacity-50"
             />
@@ -556,7 +488,7 @@ export default function AffiliaterSignUp() {
           <button
             type="submit"
             id="registerBtn"
-            disabled={isSubmitting || !form.terms || isGoogleLoading}
+            disabled={isSubmitting || !form.terms}
             className="w-full bg-purple-700 text-white py-2.5 px-4 rounded-lg hover:bg-purple-800 transition-all font-semibold shadow-sm border border-purple-700 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2 text-xs sm:text-sm"
           >
             {isSubmitting ? (
@@ -587,25 +519,16 @@ export default function AffiliaterSignUp() {
         <button
           type="button"
           onClick={handleGoogleSignUp}
-          disabled={isSubmitting || isGoogleLoading}
+          disabled={isSubmitting}
           className="w-full flex items-center justify-center gap-2 bg-white hover:bg-purple-50/50 text-gray-700 py-2 px-4 rounded-lg transition-all font-semibold border border-purple-200 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed text-xs shadow-sm"
         >
-          {isGoogleLoading ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600" />
-              <span className="text-purple-600">Connecting to Google...</span>
-            </>
-          ) : (
-            <>
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
+          <svg className="w-4 h-4" viewBox="0 0 24 24">
                 <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                 <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
                 <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
                 <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
               </svg>
               Sign up with Google
-            </>
-          )}
         </button>
 
         {/* Login Link */}

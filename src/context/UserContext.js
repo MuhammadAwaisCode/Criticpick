@@ -1,61 +1,47 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState } from 'react';
+import { getAccount, authorizedDestination } from '@/lib/permissions.js';
 import { createClient } from '@/lib/supabase/client';
 
-const UserContext = createContext();
-
+const UserContext = createContext(undefined);
+const initial = { user:null, role:null, loading:true, error:null };
 export function UserProvider({ children }) {
-  const [user, setUser] = useState(null);
-  const [role, setRole] = useState(null);
-  const [loading, setLoading] = useState(true);
-
+  const [state,setState] = useState(initial);
   useEffect(() => {
     const supabase = createClient();
-
-    async function fetchUserData() {
-      const { data: { user } } = await supabase.auth.getUser();
-      
-      if (!user) {
-        setUser(null);
-        setRole('guest');
-        setLoading(false);
-        return;
-      }
-
-      setUser(user);
-
-      // 1. Pehle user_roles table se check karein
-      const { data: roleData } = await supabase
-        .from('user_roles')
-        .select('roles(name)')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (roleData?.roles?.name) {
-        setRole(roleData.roles.name); // e.g. 'superadmin'
-      } else {
-        // 2. Fallback: Profiles table se role read karein
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('role')
-          .eq('id', user.id)
-          .maybeSingle();
-
-        setRole(profile?.role || 'customer');
-      }
-
-      setLoading(false);
+    let active = true, revision = 0, timer;
+    async function load(version) {
+      try {
+        const { data,error } = await supabase.auth.getUser();
+        if (!active || version !== revision) return;
+        if (!data?.user && (!error || error.name === 'AuthSessionMissingError')) {
+          setState({ user:null, role:'guest', loading:false,error:null }); return;
+        }
+        if (error || !data?.user?.id) throw Error('Session unavailable');
+        const user = data.user;
+        const account = await getAccount(supabase);
+        const destination = account?.id === user.id ? await authorizedDestination(supabase, account, account.role) : null;
+        if (!active || version !== revision) return;
+        const role = destination && destination !== '/account/mfa' ? account.role : null;
+        setState({ user,role,loading:false,error:role ? null : 'Account role unavailable.' });
+      } catch { if (active && version === revision) setState({ user:null,role:null,loading:false,error:'Session verification unavailable.' }); }
     }
-
-    fetchUserData();
+    const { data:{ subscription } } = supabase.auth.onAuthStateChange(event => {
+      const version = ++revision;
+      clearTimeout(timer);
+      if (event === 'SIGNED_OUT') { setState({ user:null,role:'guest',loading:false,error:null }); return; }
+      setState(initial);
+      timer = setTimeout(() => load(version),0);
+    });
+    const version = ++revision;
+    load(version);
+    return () => { active = false; revision++; clearTimeout(timer); subscription.unsubscribe(); };
   }, []);
-
-  return (
-    <UserContext.Provider value={{ user, role, loading }}>
-      {children}
-    </UserContext.Provider>
-  );
+  return <UserContext.Provider value={state}>{children}</UserContext.Provider>;
 }
-
-export const useUser = () => useContext(UserContext);
+export function useUser() {
+  const state = useContext(UserContext);
+  if (!state) throw new Error('useUser must be used within a UserProvider');
+  return state;
+}

@@ -1,202 +1,42 @@
 'use client';
-
 import { useState, useEffect, useRef } from 'react';
-import { 
-  User, 
-  Mail, 
-  Phone, 
-  ShieldCheck, 
-  KeyRound, 
-  CheckCircle2, 
-  Save, 
-  Camera, 
-  Loader2,
-  Building2,
-  Globe
-} from 'lucide-react';
+import { User, Mail, Phone, ShieldCheck, KeyRound, Save, Camera, Loader2, Building2, Globe } from 'lucide-react';
 import { useVendor } from '@/context/VendorContext';
-import { createClient } from '@/lib/supabase/client';
 
 export default function VendorProfilePage() {
-  const { vendorData, updateStoreSettings, uploadAvatar, uploadIdentityDocument } = useVendor();
-  const supabase = createClient();
-
-  // Local Toast notification state to replace non-existent context toasts
+  const { vendorData, updateStoreSettings, loading, error: vendorError } = useVendor();
   const [toast, setToast] = useState(null);
-
-  const notify = (message, type = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => {
-      setToast(null);
-    }, 3500);
-  };
-
+  const timer = useRef(null);
+  const busy = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
-  const fileInputRef = useRef(null);
-
-  // Identity document (KYC) upload state
-  const [isUploadingDocument, setIsUploadingDocument] = useState(false);
-  const [uploadedDocument, setUploadedDocument] = useState(null);
-  const documentInputRef = useRef(null);
-
-  // Profile Form State
-  const [profile, setProfile] = useState({
-    fullName: '',
-    email: '',
-    phone: '',
-    storeName: '',
-    country: '',
-    city: '',
-    avatarUrl: '',
-    joinedDate: null,
-    role: 'Primary Store Owner',
-    nationalId: '35202-XXXXXXX-X',
-    kycStatus: 'Verified',
-  });
-
+  const [profile, setProfile] = useState({ fullName: '', email: '', phone: '', storeName: '', country: '', city: '', avatarUrl: '', joinedDate: null, role: 'Vendor', nationalId: '', kycStatus: 'Not verified here' });
+  useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
-    if (vendorData) {
-      setProfile((prev) => ({
-        ...prev,
-        fullName: vendorData.contactName ?? prev.fullName,
-        email: vendorData.email ?? prev.email,
-        phone: vendorData.phone ?? prev.phone,
-        storeName: vendorData.storeName ?? prev.storeName,
-        country: vendorData.country ?? prev.country,
-        city: vendorData.city ?? prev.city,
-        avatarUrl: vendorData.avatarUrl ?? prev.avatarUrl,
-        joinedDate: vendorData.joinedDate ?? prev.joinedDate,
-      }));
-    }
+    if (!vendorData) return;
+    setProfile(prev => ({ ...prev, fullName: vendorData.contactName ?? '', email: vendorData.email ?? '', phone: vendorData.phone ?? '', storeName: vendorData.storeName ?? '', country: vendorData.country ?? '', city: vendorData.city ?? '', avatarUrl: vendorData.avatarUrl ?? '', joinedDate: vendorData.joinedDate ?? null }));
   }, [vendorData]);
-
-  // Password State
-  const [passwords, setPasswords] = useState({
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
-  });
-
-  const initials = (profile.fullName || 'V')
-    .trim()
-    .split(/\s+/)
-    .map((part) => part[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
-
-  const joinedDateLabel = profile.joinedDate
-    ? new Date(profile.joinedDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-    : '—';
-
-  // Handle Profile Update
-  const handleProfileSubmit = async (e) => {
+  const notify = (message, type = 'success') => {
+    clearTimeout(timer.current);
+    setToast({ message, type });
+    timer.current = setTimeout(() => setToast(null), 3500);
+  };
+  const initials = (profile.fullName.trim() || 'V').split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase();
+  const date = new Date(profile.joinedDate || NaN);
+  const joinedDateLabel = Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  const handleProfileSubmit = async e => {
     e.preventDefault();
+    if (busy.current || !vendorData) return;
+    busy.current = true;
     setIsSaving(true);
-
-    const { error } = await updateStoreSettings({
-      contactName: profile.fullName,
-      phone: profile.phone,
-      storeName: profile.storeName,
-      country: profile.country,
-      city: profile.city,
-    });
-
-    setIsSaving(false);
-
-    if (error) {
-      notify('Failed to update profile. Please try again.', 'error');
-    } else {
-      notify('Profile updated successfully!', 'success');
-    }
+    try {
+      const result = await updateStoreSettings({ contactName: profile.fullName, phone: profile.phone, storeName: profile.storeName, country: profile.country, city: profile.city });
+      if (result?.error || !result) notify(result?.error?.message || 'Profile was not saved.', 'error');
+      else notify('Profile updated successfully!');
+    } catch { notify('Profile was not saved.', 'error'); }
+    finally { busy.current = false; setIsSaving(false); }
   };
-
-  // Handle Avatar Upload
-  const handleAvatarClick = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleAvatarChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setIsUploadingAvatar(true);
-    const { url, error } = await uploadAvatar(file);
-    setIsUploadingAvatar(false);
-    e.target.value = '';
-
-    if (error) {
-      notify('Failed to upload photo. Please try again.', 'error');
-      return;
-    }
-
-    setProfile((prev) => ({ ...prev, avatarUrl: url }));
-    notify('Profile photo updated!', 'success');
-  };
-
-  // Handle Identity Document Upload
-  const handleDocumentClick = () => {
-    documentInputRef.current?.click();
-  };
-
-  const handleDocumentChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setIsUploadingDocument(true);
-    const { document, error } = await uploadIdentityDocument(file, 'national_id');
-    setIsUploadingDocument(false);
-    e.target.value = '';
-
-    if (error) {
-      notify('Failed to upload document. Please try again.', 'error');
-      return;
-    }
-
-    setUploadedDocument(document);
-    notify('Identity document uploaded. Pending admin review.', 'success');
-  };
-
-  // Handle Password Update
-  const handlePasswordSubmit = async (e) => {
-    e.preventDefault();
-    if (passwords.newPassword !== passwords.confirmPassword) {
-      notify('New passwords do not match!', 'error');
-      return;
-    }
-    if (passwords.newPassword.length < 6) {
-      notify('Password must be at least 6 characters long.', 'error');
-      return;
-    }
-
-    setIsSaving(true);
-
-    const { error: reauthError } = await supabase.auth.signInWithPassword({
-      email: profile.email,
-      password: passwords.currentPassword,
-    });
-
-    if (reauthError) {
-      setIsSaving(false);
-      notify('Current password is incorrect.', 'error');
-      return;
-    }
-
-    const { error } = await supabase.auth.updateUser({
-      password: passwords.newPassword,
-    });
-
-    setIsSaving(false);
-
-    if (error) {
-      notify('Failed to update password. Please try again.', 'error');
-      return;
-    }
-
-    setPasswords({ currentPassword: '', newPassword: '', confirmPassword: '' });
-    notify('Password changed successfully!', 'success');
-  };
+  if (loading) return <div className="min-h-[400px] flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-blue-600" /></div>;
+  if (!vendorData) return <p role="alert" className="p-4 text-sm text-red-700">{vendorError?.message || 'Could not load vendor profile.'}</p>;
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-12 relative">
@@ -210,7 +50,7 @@ export default function VendorProfilePage() {
         </div>
       )}
 
-      {/* Header */}
+      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Profile photo and identity document uploads are unavailable pending secure storage.</p>
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Vendor Profile</h1>
         <p className="text-sm text-gray-500">Manage your personal details, KYC status, and security settings.</p>
@@ -229,29 +69,17 @@ export default function VendorProfilePage() {
             </div>
             <button
               type="button"
-              onClick={handleAvatarClick}
-              disabled={isUploadingAvatar}
+                disabled
               className="absolute bottom-0 right-0 p-1.5 bg-blue-600 text-white rounded-full hover:bg-blue-700 shadow-md transition-colors disabled:opacity-60"
             >
-              {isUploadingAvatar ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Camera className="w-3.5 h-3.5" />
-              )}
+              <Camera className="w-3.5 h-3.5" />
             </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleAvatarChange}
-              className="hidden"
-            />
           </div>
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-bold text-gray-900">{profile.fullName || 'Vendor'}</h2>
-              <span className="bg-green-100 text-green-700 text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> {profile.kycStatus}
+              <span className="bg-slate-100 text-slate-600 text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5" /> {profile.kycStatus}
               </span>
             </div>
             <p className="text-sm text-gray-500">{profile.role}</p>
@@ -262,11 +90,11 @@ export default function VendorProfilePage() {
         <div className="flex items-center gap-3 w-full md:w-auto border-t md:border-t-0 pt-4 md:pt-0 border-gray-100">
           <div className="bg-gray-50 p-3 rounded-xl border border-gray-100 text-center flex-1 md:flex-initial min-w-[120px]">
             <span className="text-xs text-gray-400 block">Account Level</span>
-            <span className="text-sm font-semibold text-gray-800">Gold Seller</span>
+            <span className="text-sm font-semibold text-gray-800">Unavailable</span>
           </div>
           <div className="bg-gray-50 p-3 rounded-xl border border-gray-100 text-center flex-1 md:flex-initial min-w-[120px]">
             <span className="text-xs text-gray-400 block">KYC Verification</span>
-            <span className="text-sm font-semibold text-green-600">Passed</span>
+            <span className="text-sm font-semibold text-slate-600">Unavailable</span>
           </div>
           <div className="bg-gray-50 p-3 rounded-xl border border-gray-100 text-center flex-1 md:flex-initial min-w-[120px]">
             <span className="text-xs text-gray-400 block">Member Since</span>
@@ -294,6 +122,7 @@ export default function VendorProfilePage() {
                     <input 
                       type="text" 
                       value={profile.fullName}
+                      disabled={isSaving}
                       onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
                       className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                       required
@@ -321,6 +150,7 @@ export default function VendorProfilePage() {
                     <input 
                       type="text" 
                       value={profile.phone}
+                      disabled={isSaving}
                       onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
                       className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                       required
@@ -335,6 +165,7 @@ export default function VendorProfilePage() {
                     <input 
                       type="text" 
                       value={profile.nationalId}
+                      placeholder="Unavailable"
                       className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm bg-gray-50 text-gray-500 cursor-not-allowed"
                       disabled
                     />
@@ -348,6 +179,7 @@ export default function VendorProfilePage() {
                     <input 
                       type="text" 
                       value={profile.country}
+                      disabled={isSaving}
                       onChange={(e) => setProfile({ ...profile, country: e.target.value })}
                       className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                     />
@@ -361,6 +193,7 @@ export default function VendorProfilePage() {
                     <input 
                       type="text" 
                       value={profile.city}
+                      disabled={isSaving}
                       onChange={(e) => setProfile({ ...profile, city: e.target.value })}
                       className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                     />
@@ -387,35 +220,17 @@ export default function VendorProfilePage() {
               <ShieldCheck className="w-5 h-5 text-blue-600" /> Identity Document
             </h3>
             <p className="text-xs text-gray-500 mb-4">
-              Upload a clear photo or scan of your CNIC or Passport for admin verification.
+              Identity document upload is unavailable until private verification storage is configured.
             </p>
-            <input
-              type="file"
-              ref={documentInputRef}
-              className="hidden"
-              accept="image/*,application/pdf"
-              onChange={handleDocumentChange}
-              disabled={isUploadingDocument}
-            />
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={handleDocumentClick}
-                disabled={isUploadingDocument}
+                 disabled
                 className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-5 py-2.5 rounded-xl text-sm flex items-center gap-2 transition-all shadow-md hover:shadow-lg disabled:opacity-50"
               >
-                {isUploadingDocument ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Camera className="w-4 h-4" />
-                )}
-                {isUploadingDocument ? 'Uploading...' : 'Upload Document'}
+                <Camera className="w-4 h-4" />
+                Upload Document
               </button>
-              {uploadedDocument && (
-                <span className="text-xs font-semibold text-green-700 flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Submitted — pending review
-                </span>
-              )}
             </div>
           </div>
         </div>
@@ -427,13 +242,13 @@ export default function VendorProfilePage() {
               <KeyRound className="w-5 h-5 text-blue-600" /> Change Password
             </h3>
 
-            <form onSubmit={handlePasswordSubmit} className="space-y-4">
+            <form onSubmit={e => e.preventDefault()} className="space-y-4">
+              <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Password changes require a verified secure reauthentication flow.</p>
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Current Password</label>
                 <input 
                   type="password" 
-                  value={passwords.currentPassword}
-                  onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
+                  disabled
                   placeholder="••••••••"
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   required
@@ -444,8 +259,7 @@ export default function VendorProfilePage() {
                 <label className="block text-xs font-medium text-gray-700 mb-1">New Password</label>
                 <input 
                   type="password" 
-                  value={passwords.newPassword}
-                  onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
+                  disabled
                   placeholder="••••••••"
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   required
@@ -456,8 +270,7 @@ export default function VendorProfilePage() {
                 <label className="block text-xs font-medium text-gray-700 mb-1">Confirm New Password</label>
                 <input 
                   type="password" 
-                  value={passwords.confirmPassword}
-                  onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })}
+                  disabled
                   placeholder="••••••••"
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   required
@@ -466,10 +279,10 @@ export default function VendorProfilePage() {
 
               <button
                 type="submit"
-                disabled={isSaving}
+                disabled
                 className="w-full bg-gray-900 hover:bg-black text-white font-medium py-2.5 rounded-xl text-sm transition-all shadow-md disabled:opacity-50 mt-2"
               >
-                {isSaving ? 'Updating...' : 'Update Password'}
+                Update Password
               </button>
             </form>
           </div>

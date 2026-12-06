@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { getAccount, isActiveCustomer } from '@/lib/permissions.js';
 import {
   Mail,
   Lock,
@@ -33,7 +34,7 @@ export default function CustomerSignUp() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [avatarImage, setAvatarImage] = useState(null);
-  const [avatarLetter, setAvatarLetter] = useState('?');
+  const avatarLetter = form.email.trim().charAt(0).toUpperCase() || '?';
 
   // Input change handler
   const handleInputChange = (field, value) => {
@@ -41,25 +42,22 @@ export default function CustomerSignUp() {
     setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
     setAuthError('');
 
-    // Dynamic Initial Letter update
-    if (field === 'email') {
-      const trimmed = value.trim();
-      if (trimmed && !avatarImage) {
-        setAvatarLetter(trimmed.charAt(0).toUpperCase());
-      } else if (!trimmed && !avatarImage) {
-        setAvatarLetter('?');
-      }
-    }
+
   };
 
   // Avatar Image Upload with Memory Management & Size Check
   const handleAvatarChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+        setAuthError('Select a JPEG, PNG, WebP or GIF image.');
+        return;
+      }
       if (file.size > 2 * 1024 * 1024) {
         setAuthError('Avatar image must be under 2MB');
         return;
       }
+      setAuthError('');
       const url = URL.createObjectURL(file);
       setAvatarImage(url);
     }
@@ -104,44 +102,47 @@ export default function CustomerSignUp() {
   // Supabase Email & Password Sign Up
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validate()) return;
+    if (isSubmitting || isGoogleLoading || !validate()) return;
 
     setIsSubmitting(true);
     setAuthError('');
     setAuthSuccess('');
 
+    let sessionCreated = false;
     try {
-      const emailClean = form.email.trim();
-      const defaultName = emailClean.split('@')[0];
-
+      const email = form.email.trim().toLowerCase();
       const { data, error } = await supabase.auth.signUp({
-        email: emailClean,
+        email,
         password: form.password,
         options: {
-          data: {
-            role: 'customer',
-            full_name: defaultName,
-            status: 'active',
-            avatar_url: avatarImage || null,
-          },
+          emailRedirectTo: `${window.location.origin}/auth/callback?role=customer&next=/profile`,
+          data: { role: 'customer', full_name: email.split('@')[0], status: 'active' },
         },
       });
-
       if (error) throw error;
-
-      if (data?.user && !data?.session) {
-        setAuthSuccess('Account created successfully! Check your email to verify your account.');
+      sessionCreated = Boolean(data?.session);
+      if (!data?.user) throw new Error('Registration not confirmed');
+      if (!sessionCreated) {
+        setAuthSuccess('If registration is available for this email, check your inbox for a verification link.');
       } else {
-        router.push('/profile');
+        if (!data.user.email_confirmed_at || !isActiveCustomer(await getAccount(supabase))) {
+          throw new Error('Customer account not verified');
+        }
+        router.replace('/profile');
       }
-    } catch (err) {
-      console.error('Customer Signup Error:', err);
-      const errorMessage =
-        err?.message ||
-        err?.error_description ||
-        (typeof err === 'string' ? err : 'Signup failed. Please try again.');
-
-      setAuthError(errorMessage);
+      setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
+      setAvatarImage(null);
+    } catch {
+      let logoutFailed = false;
+      if (sessionCreated) {
+        try {
+          const { error } = await supabase.auth.signOut({ scope: 'local' });
+          logoutFailed = Boolean(error);
+        } catch { logoutFailed = true; }
+      }
+      setAuthError(logoutFailed
+        ? 'Could not clear the session. Please sign out before trying again.'
+        : 'Registration could not be verified. Please check your email or contact support.');
     } finally {
       setIsSubmitting(false);
     }
@@ -149,6 +150,7 @@ export default function CustomerSignUp() {
 
   // Google Sign-Up Handler
   const handleGoogleSignUp = async () => {
+    if (isSubmitting || isGoogleLoading) return;
     setIsGoogleLoading(true);
     setAuthError('');
 
@@ -157,30 +159,26 @@ export default function CustomerSignUp() {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: `${redirectOrigin}/auth/callback?next=/profile`,
-          queryParams: {
-            role: 'customer',
-          },
+          redirectTo: `${redirectOrigin}/auth/callback?role=customer&next=/profile`,
         },
       });
 
       if (error) throw error;
     } catch (err) {
-      console.error('Google Auth Error:', err);
-      setAuthError(err?.message || 'Could not connect to Google authentication.');
+      setAuthError('Could not connect to Google authentication.');
       setIsGoogleLoading(false);
     }
   };
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
+    <div className="bg-stone-50 min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
       
       {/* Standard Compact Card (380px Max-Width) */}
-      <div className="bg-white p-6 rounded-2xl shadow-xl w-full max-w-[380px] border border-purple-200 my-4">
+      <div className="bg-white p-5 sm:p-7 rounded-lg shadow-sm w-full max-w-md border border-stone-200 my-4">
         
         {/* Customer Badge Header */}
         <div className="flex flex-col items-center mb-3">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[11px] font-semibold mb-3 border border-purple-200">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-semibold mb-3 border border-purple-200">
             <ShoppingBag className="w-3 h-3 text-purple-700" />
             Customer Portal
           </span>
@@ -202,7 +200,7 @@ export default function CustomerSignUp() {
               type="file"
               id="avatar-upload"
               className="hidden"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif"
               disabled={isSubmitting || isGoogleLoading}
               onChange={handleAvatarChange}
             />
@@ -213,11 +211,12 @@ export default function CustomerSignUp() {
                   ? 'opacity-50 cursor-not-allowed'
                   : 'cursor-pointer hover:bg-purple-800 hover:scale-105'
               }`}
-              title="Upload Profile Photo"
+              title="Preview Profile Photo"
             >
               <Camera className="w-3 h-3" />
             </label>
           </div>
+          <p className="text-[10px] text-purple-600 mt-1">Photo preview only; not saved during registration.</p>
         </div>
 
         <h2 className="text-xl font-bold text-center text-purple-950">Create Account</h2>
@@ -244,7 +243,7 @@ export default function CustomerSignUp() {
           
           {/* Email Input Field */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Email Address</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Email Address</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Mail className="w-3.5 h-3.5" />
@@ -268,7 +267,7 @@ export default function CustomerSignUp() {
 
           {/* Password Input Field */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Password</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Password</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Lock className="w-3.5 h-3.5" />
@@ -301,7 +300,7 @@ export default function CustomerSignUp() {
 
           {/* Confirm Password Input Field */}
           <div className="mb-4">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">
+            <label className="block text-xs font-semibold text-purple-900 mb-1">
               Confirm Password
             </label>
             <div className="relative">

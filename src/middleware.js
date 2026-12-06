@@ -1,12 +1,18 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 
+const protectedRoutes = [
+  ['/dashboard', '/signin/customer'],
+  ['/affiliaterdashboard', '/signin/affiliater'],
+  ['/vendoradmin', '/signin/vendor'],
+];
+
 export async function middleware(request) {
-  let response = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
-  });
+  let response = NextResponse.next({ request });
+  const path = request.nextUrl.pathname;
+  const protectedRoute = protectedRoutes.find(([prefix]) =>
+    path === prefix || path.startsWith(`${prefix}/`)
+  );
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -17,12 +23,10 @@ export async function middleware(request) {
           return request.cookies.getAll();
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) =>
-            request.cookies.set(name, value)
-          );
-          response = NextResponse.next({
-            request,
-          });
+          const previousCookies = response.cookies.getAll();
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          response = NextResponse.next({ request });
+          previousCookies.forEach((cookie) => response.cookies.set(cookie));
           cookiesToSet.forEach(({ name, value, options }) =>
             response.cookies.set(name, value, options)
           );
@@ -30,14 +34,19 @@ export async function middleware(request) {
       },
     }
   );
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
 
-  const path = request.nextUrl.pathname;
+  let user = null;
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (!error) user = data?.user;
+  } catch {
+    // Protected routes fail closed when the auth service is unavailable.
+  }
 
-  if (path.startsWith('/dashboard') && !user) {
-    return NextResponse.redirect(new URL('/signin/customer', request.url));
+  if (protectedRoute && !user?.id) {
+    const redirect = NextResponse.redirect(new URL(protectedRoute[1], request.url));
+    response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
+    return redirect;
   }
 
   return response;

@@ -1,109 +1,98 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useTransition } from 'react';
-import { 
-  Bell, 
-  DollarSign, 
-  TrendingUp, 
-  AlertCircle, 
-  Check, 
-  CheckCheck, 
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Bell,
+  DollarSign,
+  TrendingUp,
+  AlertCircle,
+  Check,
+  CheckCheck,
   Trash2,
   Loader2
 } from 'lucide-react';
 
-import { 
-  fetchNotifications, 
-  markNotificationReadAction, 
-  markAllNotificationsReadAction, 
-  deleteNotificationAction, 
-  clearAllNotificationsAction 
+import {
+  fetchNotifications,
+  markNotificationReadAction,
+  markAllNotificationsReadAction,
+  deleteNotificationAction,
+  clearAllNotificationsAction
 } from '@/actions/notificationActions';
 
-export default function NotificationsPage({ userId = 'CURRENT_USER_ID' }) {
+const affiliateId = 'CURRENT_USER_ID';
+
+async function readNotifications() {
+  const res = await fetchNotifications(affiliateId);
+  if (!res?.success || !Array.isArray(res.data)) {
+    throw new Error('Unable to load notifications.');
+  }
+  return res.data;
+}
+
+export default function NotificationsPage() {
   const [filter, setFilter] = useState('all');
-  const [notifications, setNotifications] = useState([]);
+  const [records, setRecords] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [isPending, startTransition] = useTransition();
-
-  // Load notifications on mount
-  const loadNotificationsData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchNotifications(userId);
-      if (res.success) {
-        setNotifications(res.data || []);
-      } else {
-        setError(res.error || 'Failed to sync notifications.');
-      }
-    } catch (err) {
-      console.error('Error fetching notifications:', err);
-      setError('An error occurred while loading data.');
-    } finally {
-      setLoading(false);
-    }
-  }, [userId]);
+  const [isPending, setIsPending] = useState(false);
+  const actionLock = useRef(false);
 
   useEffect(() => {
-    loadNotificationsData();
-  }, [loadNotificationsData]);
+    let active = true;
 
-  // Handlers with Optimistic Updates & Server Sync
-  const markAllAsRead = () => {
-    startTransition(async () => {
-      const originalState = [...notifications];
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-
-      const res = await markAllNotificationsReadAction(userId);
-      if (!res.success) {
-        setNotifications(originalState);
-        setError('Failed to update notifications on server.');
+    async function loadNotifications() {
+      try {
+        const data = await readNotifications();
+        if (active) setRecords(data);
+      } catch {
+        if (active) setError('Unable to load notifications. Please refresh to retry.');
+      } finally {
+        if (active) setLoading(false);
       }
-    });
-  };
+    }
 
-  const markAsRead = (id) => {
-    startTransition(async () => {
-      const originalState = [...notifications];
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-      );
+    loadNotifications();
+    return () => { active = false; };
+  }, []);
 
-      const res = await markNotificationReadAction(id, userId);
-      if (!res.success) {
-        setNotifications(originalState);
-        setError('Failed to mark notification as read.');
-      }
-    });
-  };
+  async function runAction(action) {
+    if (actionLock.current || loading || records === null) return;
+    actionLock.current = true;
+    setIsPending(true);
+    setError(null);
 
-  const deleteNotification = (id) => {
-    startTransition(async () => {
-      const originalState = [...notifications];
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
+    try {
+      const res = await action();
+      if (!res?.success) throw new Error('Notification action failed');
+    } catch {
+      setError('Unable to confirm the notification update.');
+    }
 
-      const res = await deleteNotificationAction(id, userId);
-      if (!res.success) {
-        setNotifications(originalState);
-        setError('Failed to delete notification.');
-      }
-    });
-  };
+    try {
+      setRecords(await readNotifications());
+    } catch {
+      setRecords(null);
+      setError('Unable to refresh notifications. Please refresh the page.');
+    } finally {
+      actionLock.current = false;
+      setIsPending(false);
+    }
+  }
 
-  const clearAll = () => {
-    startTransition(async () => {
-      const originalState = [...notifications];
-      setNotifications([]);
+  const markAllAsRead = () =>
+    runAction(() => markAllNotificationsReadAction(affiliateId));
 
-      const res = await clearAllNotificationsAction(userId);
-      if (!res.success) {
-        setNotifications(originalState);
-        setError('Failed to clear notifications.');
-      }
-    });
-  };
+  const markAsRead = id =>
+    runAction(() => markNotificationReadAction(id, affiliateId));
+
+  const deleteNotification = id =>
+    runAction(() => deleteNotificationAction(id, affiliateId));
+
+  const clearAll = () =>
+    runAction(() => clearAllNotificationsAction(affiliateId));
+
+  const notifications = records ?? [];
 
   // Filter Logic
   const filteredNotifications = notifications.filter((item) => {
@@ -139,7 +128,7 @@ export default function NotificationsPage({ userId = 'CURRENT_USER_ID' }) {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 px-4 py-6 sm:px-6">
-      
+
       {/* HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -183,7 +172,7 @@ export default function NotificationsPage({ userId = 'CURRENT_USER_ID' }) {
       {error && (
         <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-          <span>{error}</span>
+          <span role="alert">{error}</span>
         </div>
       )}
 
@@ -197,7 +186,7 @@ export default function NotificationsPage({ userId = 'CURRENT_USER_ID' }) {
               : 'border-transparent text-slate-400 hover:text-slate-700'
           }`}
         >
-          All ({notifications.length})
+          All ({records === null ? '—' : notifications.length})
         </button>
 
         <button
@@ -208,7 +197,7 @@ export default function NotificationsPage({ userId = 'CURRENT_USER_ID' }) {
               : 'border-transparent text-slate-400 hover:text-slate-700'
           }`}
         >
-          Unread ({unreadCount})
+          Unread ({records === null ? '—' : unreadCount})
         </button>
 
         <button
@@ -240,7 +229,7 @@ export default function NotificationsPage({ userId = 'CURRENT_USER_ID' }) {
           <Loader2 className="w-8 h-8 text-purple-600 animate-spin" />
           <p className="text-xs text-slate-500 font-medium">Fetching notifications...</p>
         </div>
-      ) : (
+      ) : records === null ? null : (
         <div className="space-y-3">
           {filteredNotifications.length === 0 ? (
             <div className="bg-white border border-slate-200/80 rounded-2xl p-12 text-center space-y-3">

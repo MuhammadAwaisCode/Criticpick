@@ -24,6 +24,7 @@ import {
   Truck
 } from 'lucide-react';
 import LogoutButton from '@/components/LogoutButton';
+import { fetchNotifications, markAllNotificationsReadAction } from '@/actions/notificationActions';
 import { VendorDataProvider, useVendorData } from './context/VendorDataContext';
 import { VendorProvider, useVendor } from '@/context/VendorContext';
 
@@ -46,20 +47,9 @@ const sidebarLinks = [
 ];
 
 
-const INITIAL_NOTIFICATIONS = [
-  { id: 1, message: 'New order #WB-1042 received', time: '5m ago', read: false },
-  { id: 2, message: 'Low stock warning: Vitamin C Serum', time: '1h ago', read: false },
-  { id: 3, message: 'New 5-star review on Rose Clay Mask', time: '3h ago', read: false },
-  { id: 4, message: 'Order #WB-1038 marked as delivered', time: '1d ago', read: true },
-];
-
 function ToastPortal() {
   const { toasts } = useVendorData();
   return (
-    /*
-       1. z-[99999] sab se top layer ensure karta hai.
-       2. top-20 margin lagaya hai taake agar global header fix ho to uske neechay perfectly float ho.
-    */
     <div className="fixed top-20 right-6 z-[99999] flex flex-col gap-3 pointer-events-none">
       {toasts.map((t) => (
         <div
@@ -86,7 +76,11 @@ function VendorLayoutContent({ children }) {
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState([]);
+  const [notificationState, setNotificationState] = useState('loading');
+  const [markingRead, setMarkingRead] = useState(false);
+  const [notificationRevision, setNotificationRevision] = useState(0);
+  const notificationLock = useRef(false);
 
   const notifRef = useRef(null);
   const profileRef = useRef(null);
@@ -109,16 +103,59 @@ function VendorLayoutContent({ children }) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleMarkAllRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  useEffect(() => {
+    const refresh = () => setNotificationRevision(v => v + 1);
+    window.addEventListener('vendor-notifications-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('vendor-notifications-changed', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setNotificationState('loading');
+    setNotifications([]);
+    async function load() {
+      try {
+        const result = await fetchNotifications();
+        if (!active) return;
+        if (!result?.success || !Array.isArray(result.data)) throw new Error();
+        setNotifications(result.data);
+        setNotificationState('ready');
+      } catch {
+        if (active) {
+          setNotifications([]);
+          setNotificationState('error');
+        }
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, [pathname, notificationRevision]);
+
+  const handleMarkAllRead = async () => {
+    if (notificationLock.current || notificationState !== 'ready' || unreadCount === 0) return;
+    notificationLock.current = true;
+    setMarkingRead(true);
+    try {
+      const result = await markAllNotificationsReadAction();
+      if (!result?.success) throw new Error();
+      window.dispatchEvent(new Event('vendor-notifications-changed'));
+    } catch {
+      setNotificationState('error');
+    } finally {
+      notificationLock.current = false;
+      setMarkingRead(false);
+    }
   };
 
   return (
     <>
-      {/* 🔴 CRITICAL FIX: ToastPortal ko layout container se bahar parent level par rakha gaya hai */}
       <ToastPortal />
 
-      <div className="flex min-h-screen bg-gray-50 w-full">
+      <div className="portal-workspace flex min-h-screen bg-slate-50 w-full">
 
         {/* 1. Sidebar (Desktop) */}
         <aside
@@ -128,8 +165,9 @@ function VendorLayoutContent({ children }) {
         >
           {/* Header & Collapse Toggle */}
           <div className={`h-16 flex items-center border-b border-gray-200 ${isCollapsed ? 'justify-center' : 'justify-between px-6'}`}>
-            {!isCollapsed && <span className="text-xl font-bold text-blue-600">Vendor<span className="text-gray-900">Panel</span></span>}
+            {!isCollapsed && <span className="text-xl font-bold text-purple-700">Vendor<span className="text-gray-900">Panel</span></span>}
             <button
+              aria-label={isCollapsed ? "Expand navigation" : "Collapse navigation"}
               onClick={() => setIsCollapsed(!isCollapsed)}
               className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-md transition-colors"
             >
@@ -141,11 +179,13 @@ function VendorLayoutContent({ children }) {
           <div className="flex-1 overflow-y-auto py-4 custom-scrollbar">
             <nav className="space-y-1 px-3">
               {sidebarLinks.map((link) => {
-                const isActive = pathname === link.href || pathname.startsWith(`${link.href}/`);
+                const isActive = pathname === link.href || (link.href !== '/vendoradmin' && pathname.startsWith(`${link.href}/`));
                 return (
                   <Link
                     key={link.name}
                     href={link.href}
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-label={link.name}
                     title={isCollapsed ? link.name : ''}
                     className={`flex items-center gap-3 py-2.5 rounded-lg transition-colors text-sm font-medium ${
                       isActive
@@ -163,7 +203,7 @@ function VendorLayoutContent({ children }) {
 
           {/* Logout Button */}
           <div className="p-4 border-t border-gray-200">
-            <LogoutButton className={`flex items-center text-sm font-medium text-red-600 hover:bg-red-50 transition-colors rounded-lg py-2.5 w-full ${isCollapsed ? 'justify-center px-0' : 'gap-3 px-3'}`} />
+            <LogoutButton portal="vendor" className={`flex items-center text-sm font-medium text-red-600 hover:bg-red-50 transition-colors rounded-lg py-2.5 w-full ${isCollapsed ? 'justify-center px-0' : 'gap-3 px-3'}`} />
           </div>
         </aside>
 
@@ -171,21 +211,23 @@ function VendorLayoutContent({ children }) {
         {isMobileMenuOpen && (
           <div className="fixed inset-0 bg-gray-900/50 z-40 md:hidden" onClick={() => setIsMobileMenuOpen(false)} />
         )}
-        <aside className={`fixed top-0 left-0 h-screen z-[100] w-64 bg-white shadow-2xl transform transition-transform duration-300 md:hidden flex flex-col ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <aside className={`fixed top-0 left-0 h-screen z-[100] w-64 bg-white shadow-2xl transform transition-transform duration-300 md:hidden flex flex-col ${isMobileMenuOpen ? 'translate-x-0' : 'invisible -translate-x-full'}`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-            <h2 className="text-lg font-bold text-blue-600">Vendor<span className="text-gray-900">Panel</span></h2>
-            <button onClick={() => setIsMobileMenuOpen(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-full">
+            <h2 className="text-lg font-bold text-purple-700">Vendor<span className="text-gray-900">Panel</span></h2>
+            <button aria-label="Close navigation" onClick={() => setIsMobileMenuOpen(false)} className="p-2 text-gray-400 hover:text-gray-600 rounded-full">
               <X className="w-5 h-5" />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto py-4">
             <nav className="space-y-1 px-3">
               {sidebarLinks.map((link) => {
-                const isActive = pathname === link.href || pathname.startsWith(`${link.href}/`);
+                const isActive = pathname === link.href || (link.href !== '/vendoradmin' && pathname.startsWith(`${link.href}/`));
                 return (
                   <Link
                     key={link.name}
                     href={link.href}
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-label={link.name}
                     onClick={() => setIsMobileMenuOpen(false)}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors text-sm font-medium ${
                                           isActive ? 'bg-purple-50 text-purple-700' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
@@ -207,6 +249,8 @@ function VendorLayoutContent({ children }) {
           <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 shrink-0">
             <div className="flex items-center gap-3">
               <button
+                aria-label="Open navigation"
+                aria-expanded={isMobileMenuOpen}
                 onClick={() => setIsMobileMenuOpen(true)}
                 className="p-2 -ml-2 text-gray-500 hover:bg-gray-100 rounded-lg md:hidden"
               >
@@ -223,20 +267,22 @@ function VendorLayoutContent({ children }) {
                     setIsNotifOpen((prev) => !prev);
                     setIsProfileOpen(false);
                   }}
-                  className="p-2 text-gray-400 hover:text-gray-600 relative"
+                  aria-label="Notifications" aria-expanded={isNotifOpen}
+                  className="p-2 text-gray-500 hover:text-gray-700 relative"
                 >
                   <Bell className="w-5 h-5" />
-                  {unreadCount > 0 && (
+                  {notificationState === 'ready' && unreadCount > 0 && (
                     <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full border-2 border-white"></span>
                   )}
                 </button>
 
                 {isNotifOpen && (
-                  <div className="absolute right-0 mt-2 w-80 bg-white border border-gray-200 rounded-xl shadow-2xl z-[110] overflow-hidden">
+                  <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 bg-white border border-gray-200 rounded-xl shadow-2xl z-[110] overflow-hidden">
                     <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
                       <span className="text-sm font-bold text-gray-800">Notifications</span>
                       <button
                         onClick={handleMarkAllRead}
+                         disabled={markingRead || notificationState !== 'ready' || unreadCount === 0}
                         className="text-[11px] font-semibold text-purple-600 hover:text-purple-700 flex items-center gap-1"
                       >
                         <CheckCheck className="w-3.5 h-3.5" /> Mark all as read
@@ -244,7 +290,9 @@ function VendorLayoutContent({ children }) {
                     </div>
 
                     <div className="max-h-72 overflow-y-auto divide-y divide-gray-50">
-                      {notifications.length === 0 ? (
+                      {notificationState !== 'ready' ? (
+                         <p className="text-xs text-gray-400 text-center py-8" role="status">{notificationState === 'loading' ? 'Loading notifications…' : 'Notifications unavailable. Reopen a dashboard page to retry.'}</p>
+                       ) : notifications.length === 0 ? (
                         <p className="text-xs text-gray-400 text-center py-8">No notifications yet</p>
                       ) : (
                         notifications.map((n) => (
@@ -280,7 +328,8 @@ function VendorLayoutContent({ children }) {
                     setIsProfileOpen((prev) => !prev);
                     setIsNotifOpen(false);
                   }}
-                  className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-bold text-sm"
+                  aria-label="Account menu" aria-expanded={isProfileOpen}
+                  className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center text-purple-700 font-bold text-sm"
                 >
                   {storeInitial}
                 </button>
@@ -313,7 +362,7 @@ function VendorLayoutContent({ children }) {
                       </Link>
                     </div>
 
-                    <LogoutButton className="flex items-center gap-2.5 px-4 py-3 text-xs font-medium text-red-600 hover:bg-red-50 w-full border-t border-gray-100" />
+                    <LogoutButton portal="vendor" className="flex items-center gap-2.5 px-4 py-3 text-xs font-medium text-red-600 hover:bg-red-50 w-full border-t border-gray-100" />
                   </div>
                 )}
               </div>
@@ -321,7 +370,7 @@ function VendorLayoutContent({ children }) {
           </header>
 
           {/* Children Pages Render Here */}
-          <div className="flex-1 overflow-auto p-4 sm:p-6">
+          <div className="mx-auto w-full max-w-screen-2xl flex-1 overflow-auto p-4 sm:p-6 lg:p-8">
             {children}
           </div>
         </main>
@@ -331,7 +380,7 @@ function VendorLayoutContent({ children }) {
   );
 }
 
-export default function VendorLayout({ children }) {
+export default function DashboardShell({ children }) {
   return (
     <VendorDataProvider>
       <VendorProvider>

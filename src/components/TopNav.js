@@ -16,6 +16,8 @@ import {
 
 import { createClient } from '@/lib/supabase/client';
 import { useCart } from '@/context/CartContext';
+import { useUser } from '@/context/UserContext';
+import { accountDestination, signInDestination, catalogueDestination } from '@/lib/storefront-navigation';
 
 const CATEGORIES = [
   'Arts & Crafts',
@@ -27,9 +29,9 @@ const CATEGORIES = [
 const FASHION_SUBCATEGORIES = ['Boys Fashion', 'Girls Fashion', 'Women', "Men's"];
 
 const LANGUAGES = [
-  { code: 'EN', label: 'English - EN', flag: 'https://flagcdn.com/w20/gb.png' },
-  { code: 'UR', label: 'Urdu - UR', flag: 'https://flagcdn.com/w20/pk.png' },
-  { code: 'ES', label: 'Spanish - ES', flag: 'https://flagcdn.com/w20/es.png' },
+  { code: 'EN', label: 'English - EN', flag: '🇬🇧' },
+  { code: 'UR', label: 'Urdu - UR', flag: '🇵🇰' },
+  { code: 'ES', label: 'Spanish - ES', flag: '🇪🇸' },
 ];
 
 const SIGNIN_ROLES = [
@@ -38,190 +40,188 @@ const SIGNIN_ROLES = [
   { label: 'The Affiliater', href: '/signin/affiliater' },
 ];
 
-export default function TopNav({ isAuthenticated = false, userName = '' }) {
+const LOCATION_KEY = 'criticpick.delivery-area.v1';
+const LOCATION_TTL = 30 * 86400000;
+const DEFAULT_LOCATION = 'Pakistan';
+
+function validPlace(label) {
+  if (typeof label !== 'string' || label.length > 100) return false;
+  if (label === DEFAULT_LOCATION) return true;
+  const parts = label.split(', ');
+  return parts.length >= 2 && parts.length <= 3 && parts.every((part, index) =>
+    (parts.length === 3 && index === 0 ? /^[\p{L}][\p{L}\p{M}\d .\u2019'-]{0,47}$/u : /^[\p{L}][\p{L}\p{M} .\u2019'-]{0,47}$/u).test(part) && part === part.trim());
+}
+
+function cachedPlace(raw, now) {
+  try {
+    const entry = JSON.parse(raw);
+    if (validPlace(entry?.label) && Object.keys(entry).length === 2 && Number.isSafeInteger(entry.expires) &&
+        entry.expires > now && entry.expires <= now + LOCATION_TTL) return entry.label;
+  } catch { /* Invalid preferences fall back to the marketplace default. */ }
+  return '';
+}
+
+export default function TopNav() {
+  const { user, role } = useUser();
+  const isAuthenticated = Boolean(user?.id);
+  const userName = user?.email?.split('@')[0] || '';
+  const accountHref = accountDestination(role, isAuthenticated);
   const { cartCount } = useCart();
-  const supabase = createClient();
+  const [supabase] = useState(() => createClient());
   const router = useRouter();
 
   const [openDropdown, setOpenDropdown] = useState(null);
   const [isSubMenuOpen, setIsSubMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [selectedLanguage, setSelectedLanguage] = useState('EN');
+  const selectedLanguage = 'EN';
   const [showSignInPopup, setShowSignInPopup] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const logoutPending = useRef(false);
+  const [logoutError, setLogoutError] = useState('');
   
   // Hydration state check
   const [mounted, setMounted] = useState(false);
 
-  // --- Location State & Handlers ---
-  const [location, setLocation] = useState({ 
-    city: '', 
-    country: 'Pakistan', 
-    displayLabel: 'Pakistan',
-    lat: null,
-    lng: null
-  });
+  const [location, setLocation] = useState(DEFAULT_LOCATION);
+  const [locationDraft, setLocationDraft] = useState('');
   const [isLocOpen, setIsLocOpen] = useState(false);
-  const [locLoading, setLocLoading] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [ipDetails, setIpDetails] = useState(null);
+  const ipRequest = useRef(null);
+  const requestId = useRef(0);
+  const locationTrigger = useRef(null);
   const locModalRef = useRef(null);
-
   const navRef = useRef(null);
 
+  useEffect(() => { setMounted(true); }, []);
+
   useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // Auto-detect location on load / check localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem('criticpick_user_location');
-    if (saved) {
-      try { 
-        setLocation(JSON.parse(saved)); 
-      } catch (e) { 
-        fetchIPLocation(); 
-      }
-    } else {
-      fetchIPLocation();
-    }
-  }, []);
-
-  // Close location modal on click outside
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (locModalRef.current && !locModalRef.current.contains(e.target)) {
-        setIsLocOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  // Helper to extract detailed Area + City + Country from OpenStreetMap
-  const formatDetailedAddress = (address) => {
-    const area = 
-      address?.suburb || 
-      address?.neighbourhood || 
-      address?.quarter || 
-      address?.residential || 
-      address?.road || 
-      address?.district || 
-      '';
-
-    const city = 
-      address?.city || 
-      address?.town || 
-      address?.village || 
-      address?.municipality || 
-      address?.county || 
-      '';
-
-    const country = address?.country || '';
-
-    const shortLabel = [area, city].filter(Boolean).join(', ') || city || country;
-    const fullLabel = [area, city, country].filter(Boolean).join(', ');
-
-    return { area, city, country, shortLabel, fullLabel };
-  };
-
-  // IP Location Fetch (Includes Coordinates for Map Embed)
-  const fetchIPLocation = async () => {
     try {
-      const res = await fetch('https://ipapi.co/json/');
-      const data = await res.json();
-      if (data && data.country_name) {
-        const city = data.city || '';
-        const region = data.region || '';
-        const country = data.country_name;
+      const raw = localStorage.getItem(LOCATION_KEY);
+      const label = cachedPlace(raw, Date.now());
+      if (label) setLocation(label);
+      else if (raw) localStorage.removeItem(LOCATION_KEY);
+    } catch { /* Browsing preferences also work without storage. */ }
+  }, []);
 
-        const locData = {
-          area: region,
-          city: city,
-          country: country,
-          displayLabel: city ? `${city}, ${country}` : country,
-          lat: data.latitude || null,
-          lng: data.longitude || null,
-        };
+  useEffect(() => {
+    setLocating(false);
+    if (!isLocOpen) setFeedback('');
+    return () => { requestId.current++; ipRequest.current?.abort(); };
+  }, [isLocOpen]);
 
-        setLocation(locData);
-        localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
-      }
-    } catch (err) {
-      console.error('IP Geolocation failed:', err);
-    }
-  };
-
-  // Precise GPS Location Handler (Area + City + Pinpoint Coordinates)
-  const handlePreciseLocation = () => {
-    if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+  function saveLocation(clear = false) {
+    const label = clear ? DEFAULT_LOCATION : locationDraft.split(',').map(s => s.trim()).join(', ');
+    if (!validPlace(label)) {
+      setFeedback('Enter city, country or area, city, country.');
       return;
     }
-    setLocLoading(true);
+    if (clear || ipDetails?.label !== label) setIpDetails(null);
+    setLocation(label);
+    setLocationDraft(label);
+    try {
+      if (clear) localStorage.removeItem(LOCATION_KEY);
+      else localStorage.setItem(LOCATION_KEY, JSON.stringify({ label, expires: Date.now() + LOCATION_TTL }));
+      setIsLocOpen(false);
+      locationTrigger.current?.focus();
+    } catch { setFeedback('Updated for this visit. Browser storage is unavailable.'); }
+  }
 
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const { latitude, longitude } = pos.coords;
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`
-          );
-          const data = await res.json();
+  async function detectApproximateLocation() {
+    if (process.env.NODE_ENV !== 'development' || locating || ipRequest.current) return;
+    const controller = new AbortController();
+    ipRequest.current = controller;
+    const id = ++requestId.current;
+    setLocating(true);
+    setFeedback('Checking approximate location...');
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch('https://ipapi.co/json/', {
+        signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer',
+        cache: 'no-store', redirect: 'error',
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!data || data.error) throw new Error();
+      const label = [data.city, data.country_name].join(', ');
+      if (!validPlace(label) || typeof data.city !== 'string' || typeof data.country_name !== 'string') throw new Error();
+      const details = [data.city, data.region, data.postal, data.country_name]
+        .filter(value => typeof value === 'string' && value.length <= 100 && value.trim() && !/[\x00-\x1f]/.test(value));
+      if (requestId.current !== id) return;
+      setLocationDraft(label);
+      setIpDetails({ label, address: details.join(', ') });
+      setFeedback('Approximate IP match. Confirm the city before saving.');
+    } catch {
+      if (requestId.current === id) setFeedback('IP lookup unavailable. Retry or enter your location.');
+    } finally {
+      clearTimeout(timer);
+      if (ipRequest.current === controller) ipRequest.current = null;
+      if (requestId.current === id) setLocating(false);
+    }
+  }
 
-          if (data && data.address) {
-            const parsed = formatDetailedAddress(data.address);
-
-            const locData = {
-              area: parsed.area,
-              city: parsed.city,
-              country: parsed.country,
-              displayLabel: parsed.shortLabel,
-              lat: latitude,
-              lng: longitude,
-              isPrecise: true,
-            };
-
-            setLocation(locData);
-            localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
-            setIsLocOpen(false);
-          }
-        } catch (err) {
-          alert('Could not resolve GPS location.');
-        } finally {
-          setLocLoading(false);
+  function detectLocation() {
+    if (locating) return;
+    if (!window.isSecureContext || !navigator.geolocation) {
+      setFeedback('Location unavailable. Enter your city and country.');
+      return;
+    }
+    setIpDetails(null);
+    const id = ++requestId.current;
+    setLocating(true);
+    setFeedback('Finding your location...');
+    function finish(message) {
+      if (id !== requestId.current) return;
+      setLocating(false);
+      setFeedback(message);
+    }
+    try {
+      navigator.geolocation.getCurrentPosition(pos => {
+        const { latitude, longitude } = pos?.coords ?? {};
+        if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+            !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
+          finish('The browser returned an invalid position. Retry or enter your location.');
+          return;
         }
-      },
-      () => {
-        setLocLoading(false);
-        alert('Location permission denied.');
-      }
-    );
-  };
+        finish(`GPS position: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}. Enter your area and city to select a browsing location.`);
+      }, error => finish(error.code === 1 ? 'Permission denied. Enter your location manually.' :
+        error.code === 3 ? 'Location timed out. Retry or enter your location.' : 'Location service unavailable. Check connectivity or enter your location.'),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
+    } catch { finish('Location service unavailable. Enter your city and country.'); }
+  }
 
   // Logout Handler Function
   async function handleLogout() {
+    if (logoutPending.current) return;
+    logoutPending.current = true;
+    setLogoutError('');
     try {
       setIsLoggingOut(true);
       closeAll();
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
 
-      router.push('/signin/customer');
+      router.replace(signInDestination(role));
       router.refresh();
     } catch (err) {
-      console.error('Logout Error:', err.message);
+      setLogoutError('Unable to sign out. Please try again.');
     } finally {
+      logoutPending.current = false;
       setIsLoggingOut(false);
     }
   }
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      const hasSeenPopup = sessionStorage.getItem('hasSeenSignInPopup');
+    if (isAuthenticated) { setShowSignInPopup(false); return; }
+    if (mounted) {
+      let hasSeenPopup;
+      try { hasSeenPopup = sessionStorage.getItem('hasSeenSignInPopup'); } catch { return; }
       
       if (!hasSeenPopup) {
         setShowSignInPopup(true);
-        sessionStorage.setItem('hasSeenSignInPopup', 'true');
+        try { sessionStorage.setItem('hasSeenSignInPopup', 'true'); } catch { /* storage unavailable */ }
         
         const timer = setTimeout(() => {
           setShowSignInPopup(false);
@@ -230,7 +230,7 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
         return () => clearTimeout(timer);
       }
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, mounted]);
 
   useEffect(() => {
     if (openDropdown === 'account') {
@@ -241,6 +241,7 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
   const toggleDropdown = (key) => {
     setOpenDropdown((prev) => (prev === key ? null : key));
     setIsSubMenuOpen(false);
+    setIsLocOpen(false);
   };
 
   const closeAll = () => {
@@ -252,6 +253,7 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
 
   useEffect(() => {
     function handleClickOutside(event) {
+      if (locModalRef.current && !locModalRef.current.contains(event.target)) setIsLocOpen(false);
       if (navRef.current && !navRef.current.contains(event.target)) {
         closeAll();
       }
@@ -262,7 +264,9 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
 
   useEffect(() => {
     function handleEscape(event) {
-      if (event.key === 'Escape') closeAll();
+      if (event.key !== 'Escape') return;
+      if (locModalRef.current?.contains(document.activeElement)) locationTrigger.current?.focus();
+      closeAll();
     }
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
@@ -270,47 +274,15 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
 
   function handleSearchSubmit(event) {
     event.preventDefault();
-    const params = new URLSearchParams();
-    
-    if (searchQuery.trim()) {
-      params.set('q', searchQuery.trim());
-    }
-    if (selectedCategory && selectedCategory !== 'All') {
-      params.set('category', selectedCategory);
-    }
-    
     closeAll();
-    router.push(`/search?${params.toString()}`);
+    router.push(catalogueDestination(searchQuery, selectedCategory));
   }
 
   function handleCategoryPick(category) {
     setSelectedCategory(category);
     closeAll();
-    
-    const queryParam = searchQuery.trim() ? `?q=${encodeURIComponent(searchQuery.trim())}` : '';
-    
-    switch (category) {
-      case 'All':
-      case 'Arts & Crafts':
-      case 'Beauty & Personal Care':
-      case 'Health & Household':
-      case 'Cosmetics':
-      case 'Home & Kitchen':
-      case 'Boys Fashion':
-      case 'Girls Fashion':
-      case 'Women':
-      case "Men's":
-        router.push(`/products${queryParam}`);
-        break;
-      default:
-        router.push(`/search${queryParam}`);
-    }
+    router.push(catalogueDestination(searchQuery, category));
   }
-
-  // Construct embedded Google Maps URL dynamically
-  const mapEmbedUrl = location.lat && location.lng
-    ? `https://maps.google.com/maps?q=${location.lat},${location.lng}&z=15&output=embed`
-    : `https://maps.google.com/maps?q=${encodeURIComponent(location.displayLabel || location.country)}&z=13&output=embed`;
 
   return (
     <nav
@@ -323,61 +295,63 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
         className="flex items-center px-1.5 sm:px-2 border border-transparent hover:border-white p-1 cursor-pointer shrink-0"
         onClick={closeAll}
       >
+        <img src="/logo.png" alt="" width="32" height="32" className="mr-1.5 h-7 w-7 object-contain sm:h-8 sm:w-8" />
         <span className="text-lg sm:text-xl font-bold italic">Criticpick</span>
       </Link>
 
       {/* Live Location Widget */}
-      <div className="relative inline-block" ref={locModalRef}>
+      <div className="inline-block md:relative" ref={locModalRef}>
         {/* Trigger Button */}
         <button
           type="button"
-          onClick={() => setIsLocOpen(!isLocOpen)}
+          ref={locationTrigger}
+          aria-controls={isLocOpen ? "delivery-location-panel" : undefined}
+          aria-expanded={isLocOpen}
+          onClick={() => { setOpenDropdown(null); setShowSignInPopup(false); setFeedback(''); setLocationDraft(location); setIsLocOpen(!isLocOpen); }}
           className="flex items-center gap-1.5 border border-gray-400 rounded px-2.5 py-1 text-white hover:bg-white/10 transition"
         >
           <BsGeoAlt className="text-white text-sm shrink-0" />
           <div className="flex flex-col text-left">
             <span className="text-[10px] leading-tight text-gray-300">Deliver to</span>
             <span className="text-xs font-bold leading-tight truncate max-w-[130px]">
-              {location.displayLabel || (location.city ? `${location.city}, ${location.country}` : location.country)}
+              {location.split(', ').slice(0, -1).join(', ') || location}
             </span>
           </div>
         </button>
 
         {/* Live Location Dropdown Modal */}
         {isLocOpen && (
-          <div className="absolute top-full left-0 mt-2 w-72 bg-white rounded-lg shadow-2xl border border-gray-200 p-4 z-50 text-black">
+          <div id="delivery-location-panel" role="region" aria-labelledby="delivery-location-title" className="absolute top-full inset-x-2 md:inset-x-auto md:left-0 mt-2 md:w-72 max-h-[65dvh] overflow-y-auto bg-white rounded-lg shadow-2xl border border-gray-200 p-4 z-50 text-black">
             <div className="flex justify-between items-center mb-3">
-              <h3 className="text-xs font-bold text-gray-800">Select your live location</h3>
+              <h3 id="delivery-location-title" className="text-xs font-bold text-gray-800">Select your live location</h3>
               <button 
                 type="button"
-                onClick={() => setIsLocOpen(false)} 
+                aria-label="Close location selector" onClick={() => { setIsLocOpen(false); locationTrigger.current?.focus(); }} 
                 className="text-gray-400 hover:text-gray-600"
               >
                 <BsX className="text-xl" />
               </button>
             </div>
 
-            {/* Live Interactive Google Map */}
-            <div className="w-full h-32 rounded-lg overflow-hidden mb-3 border border-gray-200 bg-gray-100 shadow-inner">
-              <iframe
-                title="Live Google Map"
-                src={mapEmbedUrl}
-                width="100%"
-                height="100%"
-                className="w-full h-full border-0"
-                loading="lazy"
-              />
-            </div>
-
-            {/* Purple Action Button */}
-            <button
-              type="button"
-              onClick={handlePreciseLocation}
-              disabled={locLoading}
-              className="w-full bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-purple-300 text-white font-semibold text-xs py-2 px-3 rounded transition"
-            >
-              {locLoading ? 'Detecting Location...' : 'Use Precise Location'}
-            </button>
+            <p className="text-xs text-gray-500 mb-2">Browsing preference only. Delivery coverage is confirmed at checkout.</p>
+            <p className="mb-2 text-xs text-gray-600">If you choose precise location, your browser may consult its location provider. Coordinates appear here only. Street address lookup and map preview are unavailable. The place name you confirm is remembered for 30 days.</p>
+            <button type="button" onClick={detectLocation} disabled={locating} className="mb-3 w-full rounded border border-purple-300 p-2 text-sm text-purple-800 disabled:opacity-50">Use Precise Location</button>
+            {process.env.NODE_ENV === 'development' && (
+              <div className="mb-3 text-xs">
+                <p>ipapi.co will receive your IP address and may retain it in its logs. GPS coordinates are never included in this lookup.</p>
+                <button type="button" disabled={locating} onClick={detectApproximateLocation} className="mt-1 rounded border px-3 py-2">Use approximate IP location</button>
+              </div>
+            )}
+            {validPlace(locationDraft) && <p className="mb-2 break-words text-xs text-gray-700">
+              {ipDetails?.label === locationDraft ? 'Approximate IP location' : 'Place'}: {ipDetails?.label === locationDraft ? ipDetails.address : locationDraft}
+            </p>}
+            <form onSubmit={event => { event.preventDefault(); if (!locating) saveLocation(); }}>
+              <label htmlFor="delivery-place" className="text-xs font-semibold">City and country (optional area first)</label>
+              <input id="delivery-place" disabled={locating} placeholder="Lahore, Pakistan" value={locationDraft} maxLength={100} onChange={e => { setIpDetails(null); setLocationDraft(e.target.value); }} className="w-full border rounded p-2 text-sm mb-3" />
+              <button type="submit" disabled={locating || !locationDraft.trim()} className="w-full bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded">Use this region</button>
+            </form>
+            <button type="button" disabled={locating} onClick={() => saveLocation(true)} className="mt-2 text-xs text-purple-800">Reset to Pakistan</button>
+            <p role="status" className="mt-1 text-xs text-gray-700">{feedback}</p>
           </div>
         )}
       </div>
@@ -453,6 +427,7 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
         <input
           type="text"
           value={searchQuery}
+          maxLength={120}
           onChange={(event) => setSearchQuery(event.target.value)}
           className="flex-grow px-3 text-black outline-none focus:ring-2 focus:ring-purple-500 min-w-0"
           placeholder="Search Criticpick"
@@ -477,11 +452,7 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
             aria-haspopup="true"
             aria-expanded={openDropdown === 'lang'}
           >
-            <img
-              src={LANGUAGES.find((lang) => lang.code === selectedLanguage)?.flag}
-              width="20"
-              alt={selectedLanguage}
-            />
+            <span aria-hidden="true">{LANGUAGES.find(lang => lang.code === selectedLanguage)?.flag}</span>
             {selectedLanguage}
             <BsChevronDown className="text-xs" />
           </button>
@@ -492,13 +463,13 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
                 <button
                   type="button"
                   key={lang.code}
+                  disabled={lang.code !== 'EN'}
                   onClick={() => {
-                    setSelectedLanguage(lang.code);
                     setOpenDropdown(null);
                   }}
                   className="w-full text-left block px-4 py-1 hover:bg-purple-100 text-xs cursor-pointer"
                 >
-                  {lang.label}
+                  {lang.label}{lang.code !== 'EN' ? ' (unavailable)' : ''}
                 </button>
               ))}
             </div>
@@ -532,7 +503,7 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
                   <p className="font-bold text-sm mb-3 border-b pb-1 text-purple-900">Your Account</p>
                   <div className="space-y-2">
                     <Link
-                      href="/profile"
+                      href={accountHref}
                       onClick={closeAll}
                       className="flex items-center gap-2 text-xs text-gray-700 hover:text-purple-700 transition"
                     >
@@ -645,6 +616,7 @@ export default function TopNav({ isAuthenticated = false, userName = '' }) {
           <span className="ml-2 font-bold uppercase tracking-tight hidden sm:inline">Cart</span>
         </Link>
       </div>
+      {logoutError && <p role="alert" className="text-xs text-red-200">{logoutError}</p>}
     </nav>
   );
 }

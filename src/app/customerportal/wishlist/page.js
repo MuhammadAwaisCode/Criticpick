@@ -1,88 +1,50 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { useCart } from '@/context/CartContext';
+import React from 'react';
 import { FiTrash2, FiShoppingCart } from 'react-icons/fi';
+import { removeCustomerWishlistItem, getCustomerWishlistProduct } from '@/actions/customerActions';
+import { formatAmount, useCustomerSection } from '@/lib/customer-portal';
 
 export default function WishlistPage() {
-  const router = useRouter();
-  const supabase = createClient();
-  const [wishlist, setWishlist] = useState([]);
-
-  const fetchWishlist = useCallback(async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      router.push('/signin/customer');
-      return;
-    }
-
-    const { data } = await supabase
-      .from('wishlist')
-      .select('id, product_id, products(id, name, price, image_url, in_stock)')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false });
-
-    if (data) {
-      setWishlist(data.map((w) => ({
-        id: w.id,
-        productId: w.product_id,
-        name: w.products?.name,
-        price: w.products?.price,
-        image: w.products?.image_url,
-        inStock: w.products?.in_stock,
-      })));
-    }
-  }, [supabase, router]);
-
-  useEffect(() => {
-    fetchWishlist();
-  }, [fetchWishlist]);
-
-  const removeProduct = async (id) => {
-    setWishlist((prev) => prev.filter(item => item.id !== id));
-    const { error } = await supabase.from('wishlist').delete().eq('id', id);
-    if (error) fetchWishlist();
-  };
-
-  const addToCart = async (productId) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user || !productId) return;
-    await supabase
-      .from('cart_items')
-      .upsert({ user_id: user.id, product_id: productId, quantity: 1 }, { onConflict: 'user_id,product_id' });
-  };
-
+  const { addOwnedWishlistProduct } = useCart();
+  const { rows: wishlist, setRows: setWishlist, loading, loadError, feedback, busy, runMutation } = useCustomerSection('wishlist');
+  const handleRemoveFromWishlist = id => runMutation(() => removeCustomerWishlistItem(id), () => setWishlist(prev => prev.filter(w => w.id !== id)), 'Removed from wishlist.');
+  const handleAddToCart = productId => runMutation(async () => {
+    const result = await getCustomerWishlistProduct(productId);
+    return result.success ? addOwnedWishlistProduct(result.customerId, result.product) : result;
+  }, null, 'Product added to your local cart. Price and stock will be checked at checkout.');
+  if (loading) return <p role="status">Loading wishlist...</p>;
+  if (loadError || wishlist === null) return <p role="alert">{loadError || 'Unable to load wishlist.'}</p>;
   return (
     <div className="animate-fade-in">
-      {wishlist.length === 0 ? (
+      {feedback && <p role={feedback.error ? "alert" : "status"} className={feedback.error ? "text-red-600" : "text-green-700"}>{feedback.message}</p>}
+      {wishlist === null ? <p role="alert">Unable to load wishlist.</p> : wishlist.length === 0 ? (
         <div className="text-center py-20 text-slate-400">
           <p className="text-lg font-semibold">Your wishlist is empty.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {wishlist.map((item) => (
-            <div key={item.id} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition-all group">
+            <div key={item.id} className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition-all group">
               <div className="h-48 bg-slate-100 relative">
-                {/* Image Placeholder */}
-                <div className="w-full h-full flex items-center justify-center text-slate-300 font-medium">
-                  [Product Image]
-                </div>
+                <div className="w-full h-full flex items-center justify-center text-slate-300 font-medium">Image unavailable</div>
                 <button 
-                  onClick={() => removeProduct(item.id)}
-                  className="absolute top-3 right-3 p-2 bg-white rounded-full text-slate-400 hover:text-red-500 shadow-sm opacity-0 group-hover:opacity-100 transition-all"
+                  aria-label={`Remove ${item.name} from wishlist`} disabled={busy}
+                  onClick={() => handleRemoveFromWishlist(item.id)}
+                  className="absolute top-3 right-3 p-2 bg-white rounded-full text-slate-400 hover:text-red-500 shadow-sm opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all"
                 >
                   <FiTrash2 size={18} />
                 </button>
               </div>
-              <div className="p-5">
+              <div className="p-3 sm:p-5">
                 <h3 className="font-bold text-slate-900 text-lg line-clamp-1">{item.name}</h3>
-                <p className="text-green-700 font-bold mt-1">${item.price}</p>
+                <p className="text-green-700 font-bold mt-1">{formatAmount(item.price)}</p>
                 <button 
-                  disabled={!item.inStock}
-                  onClick={() => addToCart(item.productId)}
+                  disabled={busy || !item.inStock}
+                  onClick={() => handleAddToCart(item.productId)}
                   className={`mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl font-bold text-sm transition-colors ${
-                    item.inStock ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                    item.inStock ? 'bg-purple-800 text-white hover:bg-purple-900' : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                   }`}
                 >
                   <FiShoppingCart /> {item.inStock ? 'Add to Cart' : 'Out of Stock'}

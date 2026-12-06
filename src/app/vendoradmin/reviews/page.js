@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
   Star, MessageCircle, Search, CornerDownRight, Loader2, 
-  CheckCircle2, EyeOff, Eye, ChevronLeft, ChevronRight, X, Send, Award, MessageSquare 
+  CheckCircle2, EyeOff, Eye, ChevronLeft, ChevronRight, X, Send, MessageSquare 
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase/client';
 
 export default function ReviewsPage() {
-  const [reviews, setReviews] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const reviews = [];
+  const isLoading = false;
+  const [operationError, setOperationError] = useState('Review data unavailable until product ownership and review relationships are verified.');
   
   // Search & Filter States
   const [searchTerm, setSearchTerm] = useState('');
@@ -18,119 +18,21 @@ export default function ReviewsPage() {
   // Modal & Reply States
   const [replyModalReview, setReplyModalReview] = useState(null);
   const [replyText, setReplyText] = useState('');
-  const [isSubmittingReply, setIsSubmittingReply] = useState(false);
+  const isSubmittingReply = false;
 
   // Pagination States
   const [page, setPage] = useState(1);
-  const [totalCount, setTotalCount] = useState(0);
+  const totalCount = 0;
   const pageSize = 10;
 
-  // 1. Fetch Reviews Data from Supabase
-  const fetchReviews = async () => {
-    setIsLoading(true);
-    try {
-      let query = supabase
-        .from('reviews')
-        .select('*', { count: 'exact' });
-
-      // Apply Search Filter (Customer Name, Product Name, or Comment)
-      if (searchTerm.trim() !== '') {
-        const q = `%${searchTerm.trim()}%`;
-        query = query.or(`customer_name.ilike.${q},product_name.ilike.${q},comment.ilike.${q}`);
-      }
-
-      // Apply Rating / Status Filters
-      if (filterRating === 'Pending') {
-        query = query.eq('status', 'Pending');
-      } else if (filterRating !== 'All') {
-        query = query.eq('rating', Number(filterRating));
-      }
-
-      // Pagination Range
-      const from = (page - 1) * pageSize;
-      const to = from + pageSize - 1;
-
-      const { data, count, error } = await query
-        .order('created_at', { ascending: false })
-        .range(from, to);
-
-      if (error) throw error;
-
-      setReviews(data || []);
-      setTotalCount(count || 0);
-    } catch (err) {
-      console.error('Error fetching reviews:', err.message);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchReviews();
-  }, [page, searchTerm, filterRating]);
-
-  // 2. Submit Reply to Database
-  const handleSendReply = async (e) => {
+  const handleSendReply = (e) => {
     e.preventDefault();
-    if (!replyModalReview || !replyText.trim()) return;
-
-    setIsSubmittingReply(true);
-    try {
-      const { error } = await supabase
-        .from('reviews')
-        .update({
-          reply: replyText.trim(),
-          status: 'Responded',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', replyModalReview.id);
-
-      if (error) throw error;
-
-      // Optimistic Local State Update
-      setReviews((prev) =>
-        prev.map((r) =>
-          r.id === replyModalReview.id ? { ...r, reply: replyText.trim(), status: 'Responded' } : r
-        )
-      );
-
-      setReplyModalReview(null);
-      setReplyText('');
-    } catch (err) {
-      console.error('Failed to submit reply:', err.message);
-    } finally {
-      setIsSubmittingReply(false);
-    }
+    setOperationError('Replies require verified product ownership and secure persistence. Nothing was published.');
+  };
+  const handleToggleHide = () => {
+    setOperationError('Review moderation requires an authorized marketplace moderation workflow.');
   };
 
-  // 3. Moderation Action (Hide / Publish Review)
-  const handleToggleHide = async (review) => {
-    const newStatus = review.status === 'Hidden' ? 'Pending' : 'Hidden';
-    
-    setReviews((prev) =>
-      prev.map((r) => (r.id === review.id ? { ...r, status: newStatus } : r))
-    );
-
-    try {
-      const { error } = await supabase
-        .from('reviews')
-        .update({ status: newStatus })
-        .eq('id', review.id);
-
-      if (error) throw error;
-    } catch (err) {
-      console.error('Failed to update status:', err.message);
-      fetchReviews();
-    }
-  };
-
-  // Metrics calculation
-  const totalReviewsCount = totalCount;
-  const avgRating = reviews.length > 0 
-    ? (reviews.reduce((acc, curr) => acc + (curr.rating || 0), 0) / reviews.length).toFixed(1)
-    : '0.0';
-  const pendingCount = reviews.filter((r) => r.status === 'Pending').length;
-  const respondedCount = reviews.filter((r) => r.status === 'Responded').length;
   const totalPages = Math.ceil(totalCount / pageSize);
 
   return (
@@ -145,6 +47,8 @@ export default function ReviewsPage() {
         </div>
       </div>
 
+      <p role="status" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">{operationError}</p>
+
       {/* Analytics Summary Banner */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-4 shadow-xs">
@@ -153,7 +57,7 @@ export default function ReviewsPage() {
           </div>
           <div>
             <span className="text-xs font-bold text-slate-400">Average Rating</span>
-            <div className="text-lg font-black text-slate-900">{avgRating} / 5.0</div>
+            <div className="text-lg font-black text-slate-900">— / 5.0</div>
           </div>
         </div>
 
@@ -163,7 +67,7 @@ export default function ReviewsPage() {
           </div>
           <div>
             <span className="text-xs font-bold text-slate-400">Total Feedback</span>
-            <div className="text-lg font-black text-slate-900">{totalReviewsCount} Reviews</div>
+            <div className="text-lg font-black text-slate-900">— Reviews</div>
           </div>
         </div>
 
@@ -173,7 +77,7 @@ export default function ReviewsPage() {
           </div>
           <div>
             <span className="text-xs font-bold text-slate-400">Pending Responses</span>
-            <div className="text-lg font-black text-slate-900">{pendingCount} Waiting</div>
+            <div className="text-lg font-black text-slate-900">— Waiting</div>
           </div>
         </div>
       </div>
@@ -221,7 +125,7 @@ export default function ReviewsPage() {
           </div>
         ) : reviews.length === 0 ? (
           <div className="py-16 bg-white border border-slate-200 rounded-2xl text-center text-xs text-slate-400 font-semibold">
-            No customer reviews found matching your search or rating filters.
+            Review records unavailable.
           </div>
         ) : (
           reviews.map((review) => {
@@ -252,7 +156,7 @@ export default function ReviewsPage() {
                     </div>
                     <p className="text-[11px] text-slate-400 font-semibold mt-0.5">
                       on <span className="text-slate-700 font-bold">{review.product_name}</span> •{' '}
-                      {new Date(review.created_at || Date.now()).toLocaleDateString()}
+                      {review.created_at ? new Date(review.created_at).toLocaleDateString() : '—'}
                     </p>
                   </div>
 

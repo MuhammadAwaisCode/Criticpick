@@ -1,52 +1,37 @@
-import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-
+import { createClient } from '@/lib/supabase/server';
+import { getAccount, authorizedDestination, isActiveCustomer, hasRole } from '@/lib/permissions.js';
+import { verificationDestination } from '@/lib/email-verification';
+function requestedRole(params) {
+  const hint = params.get('role');
+  if (hint) return hint;
+  const path = params.get('next') || '';
+  if (/^\/vendoradmin(\/|$)/.test(path)) return 'vendor';
+  if (/^\/(affiliaterdashboard|affiliate\/dashboard)(\/|$)/.test(path)) return 'affiliate';
+  if (/^\/(superadmin|seapanel)(\/|$)/.test(path)) return 'superadmin';
+  return 'customer';
+}
 export async function GET(request) {
   const { searchParams, origin } = new URL(request.url);
+  const fail = () => NextResponse.redirect(new URL('/signin?error=auth-failed', origin));
   const code = searchParams.get('code');
-  const next = searchParams.get('next') ?? '/profile';
-
-  if (code) {
-    const cookieStore = cookies();
-    const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-      {
-        cookies: {
-          get(name) {
-            return cookieStore.get(name)?.value;
-          },
-          set(name, value, options) {
-            cookieStore.set({ name, value, ...options });
-          },
-          remove(name, options) {
-            cookieStore.set({ name, value: '', ...options });
-          },
-        },
-      }
-    );
-
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    
-    if (!error) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const { data: vendor } = await supabase
-          .from('vendors')
-          .select('account_status')
-          .eq('user_id', user.id)
-          .maybeSingle();
-        if (vendor && vendor.account_status !== 'approved') {
-          await supabase.auth.signOut();
-          return NextResponse.redirect(`${origin}/signin/vendor?error=pending_admin`);
-        }
-        if (vendor && vendor.account_status === 'approved') {
-          return NextResponse.redirect(`${origin}/vendoradmin/profile`);
-        }
-      }
-      return NextResponse.redirect(`${origin}${next}`);
+  if (!code) return fail();
+  const db = createClient();
+  try {
+    const { data, error } = await db.auth.exchangeCodeForSession(code);
+    if (error) return fail();
+    const account = await getAccount(db);
+    const role = requestedRole(searchParams);
+    const affiliate = role === 'affiliate' || role === 'affiliater';
+    if (affiliate && (!data?.user?.id || account?.id !== data.user.id)) throw new Error('Identity mismatch');
+    const destination = affiliate
+      ? await verificationDestination(db, account, 'affiliate', { authorizedDestination })
+      : await authorizedDestination(db, account, role);
+    if (!destination && role === 'vendor' && isActiveCustomer(account) && !hasRole(account, 'vendor') && !hasRole(account, 'superadmin')) {
+      return NextResponse.redirect(new URL('/vendor-application', origin));
     }
-  }
-  return NextResponse.redirect(`${origin}/signin?error=auth-failed`);
+    if (destination) return NextResponse.redirect(new URL(destination, origin));
+  } catch { /* Deny access on errors. */ }
+  try { await db.auth.signOut({ scope: 'local' }); } catch {}
+  return fail();
 }

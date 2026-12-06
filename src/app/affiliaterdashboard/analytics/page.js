@@ -1,14 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useTransition } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   TrendingUp, 
   MousePointer, 
   ShoppingBag, 
   DollarSign, 
   Globe, 
-  ArrowUpRight, 
-  ArrowDownRight,
   Calendar,
   BarChart3,
   Smartphone,
@@ -22,62 +20,35 @@ import { fetchAnalyticsData } from '@/actions/affiliateActions';
 
 export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
-  const [isPending, startTransition] = useTransition();
-  const [timeRange, setTimeRange] = useState('30d');
   const [error, setError] = useState(null);
+  const [analytics, setAnalytics] = useState(null);
 
-  // Financial & Analytics State
-  const [analytics, setAnalytics] = useState({
-    stats: {
-      totalClicks: 0,
-      totalConversions: 0,
-      conversionRate: 0,
-      totalEarned: 0,
-      clicksChange: '0%',
-      conversionsChange: '0%',
-      rateChange: '0%',
-      earnedChange: '0%'
-    },
-    devices: { mobile: 0, desktop: 0, other: 0 },
-    countries: [],
-    sources: []
-  });
-
-  // Server Action se Data Fetch karne ka Function
-  const loadAnalytics = async (range) => {
-    setError(null);
-    try {
-      const data = await fetchAnalyticsData('CURRENT_USER_ID', range);
-      
-      if (data) {
-        setAnalytics(data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch analytics:', err);
-      setError('Failed to load analytics data from the database. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Initial Load
   useEffect(() => {
-    loadAnalytics(timeRange);
+    async function loadAnalytics() {
+      try {
+        const data = await fetchAnalyticsData('CURRENT_USER_ID');
+        if (!data) throw new Error('Analytics data unavailable');
+        setAnalytics(data);
+      } catch (err) {
+        console.error('Failed to fetch analytics:', err);
+        setError('Failed to load analytics data. Please try again.');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadAnalytics();
   }, []);
 
-  // Filter change par smooth transition se update
-  const handleRangeChange = (newRange) => {
-    setTimeRange(newRange);
-    startTransition(async () => {
-      await loadAnalytics(newRange);
-    });
-  };
+  const totalClicks = Number.isSafeInteger(analytics?.totalClicks) && analytics.totalClicks >= 0
+    ? analytics.totalClicks.toLocaleString()
+    : 'Not available';
 
   if (loading) {
     return (
       <div className="min-h-[400px] flex flex-col items-center justify-center space-y-3">
         <Loader2 className="w-8 h-8 text-purple-600 animate-spin" />
-        <p className="text-xs text-slate-500 font-medium">Analytics data load ho raha hai...</p>
+        <p className="text-xs text-slate-500 font-medium">Loading analytics data...</p>
       </div>
     );
   }
@@ -90,7 +61,7 @@ export default function AnalyticsPage() {
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Performance Analytics</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Track link clicks, sales conversions, device sources, and earnings velocity.
+            Stored click counters are not verified referral visits. Sales and earnings require verified backend data.
           </p>
         </div>
 
@@ -105,19 +76,17 @@ export default function AnalyticsPage() {
           ].map((t) => (
             <button
               key={t.id}
-              onClick={() => handleRangeChange(t.id)}
-              disabled={isPending}
-              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer disabled:opacity-50 ${
-                timeRange === t.id 
-                  ? 'bg-purple-600 text-white shadow-xs' 
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
+              disabled
+              title="Date filters require timestamped analytics data"
+              className="px-3 py-1.5 text-xs font-bold rounded-xl text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {t.label}
             </button>
           ))}
         </div>
       </div>
+
+      <p className="text-xs text-slate-500">Unverified all-time stored click counts only. Date filters are not available yet.</p>
 
       {/* ERROR BANNER */}
       {error && (
@@ -140,10 +109,10 @@ export default function AnalyticsPage() {
           </div>
           <div>
             <p className="text-2xl font-black text-slate-900">
-              {analytics?.stats?.totalClicks?.toLocaleString() || '0'}
+              {totalClicks}
             </p>
             <p className="text-[10px] text-emerald-600 font-bold mt-1 flex items-center gap-0.5">
-              <ArrowUpRight className="w-3 h-3" /> {analytics?.stats?.clicksChange || '0%'} <span className="text-slate-400 font-normal">vs prev period</span>
+              <span className="text-slate-400 font-normal">Unverified stored clicks, all time</span>
             </p>
           </div>
         </div>
@@ -158,10 +127,10 @@ export default function AnalyticsPage() {
           </div>
           <div>
             <p className="text-2xl font-black text-slate-900">
-              {analytics?.stats?.totalConversions?.toLocaleString() || '0'}
+              Not verified
             </p>
             <p className="text-[10px] text-emerald-600 font-bold mt-1 flex items-center gap-0.5">
-              <ArrowUpRight className="w-3 h-3" /> {analytics?.stats?.conversionsChange || '0%'} <span className="text-slate-400 font-normal">total orders</span>
+              <span className="text-slate-400 font-normal">Requires verified order attribution</span>
             </p>
           </div>
         </div>
@@ -176,10 +145,10 @@ export default function AnalyticsPage() {
           </div>
           <div>
             <p className="text-2xl font-black text-slate-900">
-              {(analytics?.stats?.conversionRate || 0).toFixed(2)}%
+              Not verified
             </p>
             <p className="text-[10px] text-slate-400 font-medium mt-1">
-              Avg click-to-sale ratio
+              Requires verified conversions
             </p>
           </div>
         </div>
@@ -194,10 +163,10 @@ export default function AnalyticsPage() {
           </div>
           <div>
             <p className="text-2xl font-black text-slate-900">
-              ${(analytics?.stats?.totalEarned || 0).toFixed(2)}
+              Not verified
             </p>
             <p className="text-[10px] text-emerald-600 font-bold mt-1 flex items-center gap-0.5">
-              <ArrowUpRight className="w-3 h-3" /> {analytics?.stats?.earnedChange || '0%'} <span className="text-slate-400 font-normal">approved revenue</span>
+              <span className="text-slate-400 font-normal">Requires verified commission clearance</span>
             </p>
           </div>
         </div>
@@ -218,30 +187,30 @@ export default function AnalyticsPage() {
             <div>
               <div className="flex justify-between text-xs font-bold text-slate-700 mb-1">
                 <span className="flex items-center gap-1.5"><Smartphone className="w-3.5 h-3.5 text-purple-600" /> Mobile</span>
-                <span>{analytics?.devices?.mobile || 0}%</span>
+                <span>Not available</span>
               </div>
               <div className="w-full bg-slate-100 rounded-full h-2">
-                <div className="bg-purple-600 h-2 rounded-full transition-all duration-300" style={{ width: `${analytics?.devices?.mobile || 0}%` }}></div>
+                <div className="bg-purple-600 h-2 rounded-full transition-all duration-300" style={{ width: 0 }}></div>
               </div>
             </div>
 
             <div>
               <div className="flex justify-between text-xs font-bold text-slate-700 mb-1">
                 <span className="flex items-center gap-1.5"><Monitor className="w-3.5 h-3.5 text-purple-600" /> Desktop</span>
-                <span>{analytics?.devices?.desktop || 0}%</span>
+                <span>Not available</span>
               </div>
               <div className="w-full bg-slate-100 rounded-full h-2">
-                <div className="bg-purple-400 h-2 rounded-full transition-all duration-300" style={{ width: `${analytics?.devices?.desktop || 0}%` }}></div>
+                <div className="bg-purple-400 h-2 rounded-full transition-all duration-300" style={{ width: 0 }}></div>
               </div>
             </div>
 
             <div>
               <div className="flex justify-between text-xs font-bold text-slate-700 mb-1">
                 <span className="flex items-center gap-1.5"><Globe className="w-3.5 h-3.5 text-purple-600" /> Other / Tablet</span>
-                <span>{analytics?.devices?.other || 0}%</span>
+                <span>Not available</span>
               </div>
               <div className="w-full bg-slate-100 rounded-full h-2">
-                <div className="bg-purple-200 h-2 rounded-full transition-all duration-300" style={{ width: `${analytics?.devices?.other || 0}%` }}></div>
+                <div className="bg-purple-200 h-2 rounded-full transition-all duration-300" style={{ width: 0 }}></div>
               </div>
             </div>
           </div>
@@ -255,7 +224,7 @@ export default function AnalyticsPage() {
           </div>
 
           {!analytics?.countries || analytics?.countries?.length === 0 ? (
-            <p className="text-xs text-slate-400 text-center py-6">No location data found.</p>
+            <p className="text-xs text-slate-400 text-center py-6">Location analytics are not available yet.</p>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
               {analytics.countries.map((c, i) => (
@@ -293,17 +262,17 @@ export default function AnalyticsPage() {
               {!analytics?.sources || analytics?.sources?.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
-                    No traffic records found for this time range.
+                    Traffic source analytics are not available yet.
                   </td>
                 </tr>
               ) : (
                 analytics.sources.map((row, i) => (
                   <tr key={i} className="hover:bg-slate-50/50 transition-colors">
                     <td className="py-3.5 px-5 font-bold text-slate-900">{row.source}</td>
-                    <td className="py-3.5 px-5 text-slate-600 font-mono font-medium">{Number(row.clicks || 0).toLocaleString()}</td>
-                    <td className="py-3.5 px-5 text-slate-600 font-mono font-medium">{Number(row.sales || 0).toLocaleString()}</td>
-                    <td className="py-3.5 px-5 font-bold text-purple-700">{row.conversion}</td>
-                    <td className="py-3.5 px-5 font-black text-emerald-600 text-right text-sm">${Number(row.revenue || 0).toFixed(2)}</td>
+                    <td className="py-3.5 px-5 text-slate-600 font-mono font-medium">{row.clicks ?? 'Not available'}</td>
+                    <td className="py-3.5 px-5 text-slate-600 font-mono font-medium">{row.sales ?? 'Not verified'}</td>
+                    <td className="py-3.5 px-5 font-bold text-purple-700">{row.conversion ?? 'Not verified'}</td>
+                    <td className="py-3.5 px-5 font-black text-emerald-600 text-right text-sm">{row.revenue != null && row.currency ? `${row.currency} ${row.revenue}` : 'Not verified'}</td>
                   </tr>
                 ))
               )}

@@ -217,7 +217,7 @@ function SignInForm() {
   const isEmailInput = formValues.identifier.includes('@');
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-screen flex items-center justify-center px-4 py-10">
+    <div className="bg-stone-50 min-h-screen flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         
         {/* Role Switcher Tabs */}
@@ -403,7 +403,7 @@ function SignInForm() {
 
 export default function SignInPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-stone-50" />}>
       <SignInForm />
     </Suspense>
   );

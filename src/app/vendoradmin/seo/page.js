@@ -38,13 +38,19 @@ const YoutubeIcon = (props) => (
   </svg>
 );
 
-const URL_REGEX = /^(https?:\/\/)?([\w\d-]+\.)+[\w\d]{2,}(\/.*)?$/i;
+const socialHosts = { facebookUrl: ['facebook.com'], instagramUrl: ['instagram.com'], tiktokUrl: ['tiktok.com'], youtubeUrl: ['youtube.com'], twitterUrl: ['twitter.com', 'x.com'] };
+function validSocialUrl(value, field) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && socialHosts[field].some(host => url.hostname === host || url.hostname === `www.${host}` || url.hostname === `m.${host}`);
+  } catch { return false; }
+}
 
 export default function SeoSocialPage() {
-  const { vendorData, updateStoreSettings, isLoadingVendor } = useVendor();
+  const { vendorData, loading: isLoadingVendor, error: vendorError } = useVendor();
 
   const [toast, setToast] = useState(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const isSaving = false;
   const [errors, setErrors] = useState({});
   const toastTimeoutRef = useRef(null);
 
@@ -73,12 +79,12 @@ export default function SeoSocialPage() {
 
   useEffect(() => {
     if (vendorData) {
-      setSeoInfo({
+      setSeoInfo(prev => ({
+        ...prev,
         metaTitle: vendorData.metaTitle || vendorData.storeName || '',
         metaDescription: vendorData.metaDescription || '',
         metaKeywords: vendorData.metaKeywords || '',
-        ...(vendorData.seoSocialSettingsJson || {}),
-      });
+      }));
     }
   }, [vendorData]);
 
@@ -95,8 +101,8 @@ export default function SeoSocialPage() {
 
     socialFields.forEach((field) => {
       const val = seoInfo[field]?.trim();
-      if (val && !URL_REGEX.test(val)) {
-        newErrors[field] = 'Please enter a valid URL (e.g. https://instagram.com/yourstore)';
+      if (val && !validSocialUrl(val, field)) {
+        newErrors[field] = 'Enter an HTTPS URL for the selected social platform.';
       }
     });
 
@@ -112,31 +118,10 @@ export default function SeoSocialPage() {
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
-    if (!validateForm()) {
-      notify('Please correct highlighted validation errors.', 'error');
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      const { error } = await updateStoreSettings({
-        seoSocialSettingsJson: seoInfo,
-        metaTitle: seoInfo.metaTitle,
-        metaDescription: seoInfo.metaDescription,
-      });
-
-      if (error) {
-        notify('Failed to save SEO & Social settings.', 'error');
-      } else {
-        notify('SEO & Social Media links updated successfully!');
-      }
-    } catch (err) {
-      notify('Database connection error.', 'error');
-    } finally {
-      setIsSaving(false);
-    }
+    if (!validateForm()) { notify('Please correct highlighted validation errors.', 'error'); return; }
+    notify('SEO settings are a local draft. Saving requires verified database storage.', 'error');
   };
 
   if (isLoadingVendor) {
@@ -147,6 +132,8 @@ export default function SeoSocialPage() {
       </div>
     );
   }
+
+  if (!vendorData) return <p role="alert" className="p-4 text-sm text-red-700">{vendorError?.message || "Could not load vendor settings."}</p>;
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-16 relative">
@@ -159,6 +146,7 @@ export default function SeoSocialPage() {
         </div>
       )}
 
+      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Preview only. SEO and social settings are not persisted until database integration.</p>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">SEO & Social Media</h1>
@@ -171,7 +159,7 @@ export default function SeoSocialPage() {
           className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-5 py-2.5 rounded-xl text-xs flex items-center gap-2 transition-all disabled:opacity-50 shadow-md cursor-pointer"
         >
           {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          Save SEO Settings
+          Check SEO Draft
         </button>
       </div>
 
@@ -185,7 +173,7 @@ export default function SeoSocialPage() {
           </div>
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1">
             <span className="text-[11px] text-slate-500 truncate block">
-              https://yourdomain.com/store/{vendorData?.slug || 'your-store'}
+              Store URL unavailable
             </span>
             <h3 className="text-sm font-medium text-blue-700 hover:underline truncate cursor-pointer">
               {seoInfo.metaTitle || vendorData?.storeName || 'Store Meta Title Preview'}
@@ -324,7 +312,7 @@ export default function SeoSocialPage() {
             className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-8 py-3 rounded-xl text-xs flex items-center gap-2 shadow-xl transition-all disabled:opacity-50 cursor-pointer"
           >
             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            Save SEO Settings
+            Check SEO Draft
           </button>
         </div>
       </form>

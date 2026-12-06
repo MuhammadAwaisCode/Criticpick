@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
+import { fetchAccountProfile, updateAccountProfile } from '@/actions/accountProfileActions';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
 
 const PROFILE_TABS = [
   { key: 'overview', label: 'Account Overview', icon: 'fa-user-cog' },
@@ -21,123 +22,38 @@ const EMPTY_PROFILE = {
   name: '',
   email: '',
   phone: '',
-  region: 'PK',
+  region: '',
   address: '',
 };
 
 export default function ProfilePage() {
   const router = useRouter();
-  const supabase = createClient();
-
-  const [activeTab, setActiveTab] = useState('overview');
-  const [avatarImage, setAvatarImage] = useState(null);
-  const [formValues, setFormValues] = useState(EMPTY_PROFILE);
-  const [savedValues, setSavedValues] = useState(EMPTY_PROFILE);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [saveStatus, setSaveStatus] = useState({ message: '', isError: false });
-
-  const hasUnsavedChanges = JSON.stringify(formValues) !== JSON.stringify(savedValues);
-
-  // 1. Supabase Fetch User Data
-  useEffect(() => {
-    async function loadUserProfile() {
-      setIsLoading(true);
-
-      const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-      if (authError || !user) {
-        router.push('/signin/customer');
-        return;
-      }
-
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .single();
-
-      const loadedProfile = {
-        name: profile?.full_name || profile?.name || user.user_metadata?.full_name || '',
-        email: user.email || '',
-        phone: profile?.phone || '',
-        region: profile?.region || 'PK',
-        address: profile?.address || '',
-      };
-
-      setFormValues(loadedProfile);
-      setSavedValues(loadedProfile);
-
-      if (profile?.avatar_url) {
-        setAvatarImage(profile.avatar_url);
-      }
-
-      setIsLoading(false);
-    }
-
-    loadUserProfile();
-  }, []);
-
-  function handleAvatarChange(event) {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (e) => setAvatarImage(e.target.result);
-    reader.readAsDataURL(file);
+  const [formValues,setFormValues] = useState(EMPTY_PROFILE);
+  const [savedValues,setSavedValues] = useState(EMPTY_PROFILE);
+  const [isSaving,setIsSaving] = useState(false);
+  const [isLoading,setIsLoading] = useState(true);
+  const [loadError,setLoadError] = useState('');
+  const [saveStatus,setSaveStatus] = useState({message:'',isError:false});
+  const lock = useRef(false);
+  const hasUnsavedChanges = JSON.stringify(formValues)!==JSON.stringify(savedValues);
+  useEffect(()=>{
+    let active=true;
+    const links={ '#orders':'/customerportal/orders','#wishlist':'/customerportal/wishlist','#addresses':'/customerportal/profile' };
+    if (links[window.location.hash]) { router.replace(links[window.location.hash]); return; }
+    (async()=>{try {const result=await fetchAccountProfile(); if(!active)return; if(!result.success){setLoadError(result.error);return;} setFormValues(result.profile);setSavedValues(result.profile);} catch {if(active)setLoadError('Unable to load profile.');} finally {if(active)setIsLoading(false);}})();
+    return ()=>{active=false;};
+  },[router]);
+  function handleFieldChange(field,value){if(lock.current)return;setFormValues(prev=>({...prev,[field]:value}));setSaveStatus({message:'',isError:false});}
+  function handleCancel(){if(lock.current)return;setFormValues(savedValues);setSaveStatus({message:'',isError:false});}
+  async function handleSubmit(event){
+    event.preventDefault();if(lock.current||!hasUnsavedChanges||loadError)return;
+    lock.current=true;setIsSaving(true);setSaveStatus({message:'',isError:false});
+    try {const {name,phone,region,address}=formValues;const result=await updateAccountProfile({name,phone,region,address});if(!result.success){setSaveStatus({message:result.error,isError:true});return;}setFormValues(result.profile);setSavedValues(result.profile);setSaveStatus({message:'Profile updated successfully.',isError:false});}
+    catch {setSaveStatus({message:'Unable to save profile.',isError:true});}finally{lock.current=false;setIsSaving(false);}
   }
-
-  function handleFieldChange(field, value) {
-    setFormValues((prev) => ({ ...prev, [field]: value }));
-    setSaveStatus({ message: '', isError: false });
-  }
-
-  function handleCancel() {
-    setFormValues(savedValues);
-    setSaveStatus({ message: '', isError: false });
-  }
-
-  // 2. Updated Save Handler (.update instead of .upsert)
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (!hasUnsavedChanges) return;
-
-    setIsSaving(true);
-    setSaveStatus({ message: '', isError: false });
-
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (user) {
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          full_name: formValues.name,
-          phone: formValues.phone,
-          region: formValues.region,
-          address: formValues.address,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id);
-
-      if (error) {
-        setSaveStatus({
-          message: 'Failed to update: ' + error.message,
-          isError: true,
-        });
-      } else {
-        setSavedValues(formValues);
-        setSaveStatus({
-          message: 'Profile updated successfully.',
-          isError: false,
-        });
-      }
-    }
-
-    setIsSaving(false);
-  }
-
-  const avatarFallbackUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-    formValues.name || 'Criticpick User'
-  )}&background=7e22ce&color=fff&size=200`;
+  const initial=(savedValues.name.trim().charAt(0)||'U').toUpperCase();
+  const createdAt=savedValues.createdAt?new Date(savedValues.createdAt):null;
+  const memberYear=createdAt&&!Number.isNaN(createdAt.getTime())?createdAt.getUTCFullYear():null;
 
   if (isLoading) {
     return (
@@ -147,64 +63,30 @@ export default function ProfilePage() {
     );
   }
 
+  if (loadError) return <section role="alert" className="mx-auto max-w-md p-8 text-purple-900">{loadError} <Link href="/customerportal" className="underline">Customer dashboard</Link></section>;
+
   return (
     <div className="flex flex-col min-h-screen">
-      <main className="flex-grow max-w-6xl w-full mx-auto px-4 py-8">
+      <div className="flex-grow max-w-6xl w-full mx-auto px-4 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
           {/* LEFT COLUMN — Avatar & Tabs */}
           <aside className="bg-white/85 backdrop-blur rounded-2xl shadow-xl overflow-hidden p-6 lg:col-span-1 text-center border border-white/40">
             <div className="relative w-32 h-32 mx-auto mb-4 group">
               <div className="w-full h-full rounded-full border-4 border-purple-500 shadow-lg overflow-hidden bg-white">
-                <img
-                  src={avatarImage || avatarFallbackUrl}
-                  alt="User profile picture"
-                  className="w-full h-full object-cover"
-                />
+                <div className="w-full h-full flex items-center justify-center text-4xl font-bold text-purple-700 bg-purple-100" aria-label="Profile initials">{initial}</div>
               </div>
-              <label
-                htmlFor="profile-avatar-upload"
-                className="absolute bottom-0 right-0 bg-gradient-to-r from-purple-600 to-pink-500 text-white p-2.5 rounded-full shadow-md cursor-pointer hover:scale-110 active:scale-95 transition-all text-xs"
-                aria-label="Change profile picture"
-              >
-                <i className="fas fa-camera" />
-              </label>
-              <input
-                type="file"
-                id="profile-avatar-upload"
-                accept="image/*"
-                className="hidden"
-                onChange={handleAvatarChange}
-              />
             </div>
 
             <h3 className="text-xl font-bold text-purple-950 mb-0.5">
               {formValues.name || 'Criticpick User'}
             </h3>
-            <p className="text-xs text-gray-500 mb-6">Member since 2026</p>
+            <p className="text-xs text-gray-500 mb-6">{memberYear ? `Member since ${memberYear}` : "Customer account"}</p>
 
             <div className="text-left border-t border-purple-100 pt-4 space-y-1">
               {PROFILE_TABS.map((tab) => {
-                const active = tab.key === activeTab;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setActiveTab(tab.key)}
-                    aria-current={active ? 'page' : undefined}
-                    className={`w-full px-4 py-2.5 text-sm rounded-lg flex items-center gap-3 transition-all border-l-4 ${
-                      active
-                        ? 'bg-gradient-to-r from-purple-600/10 to-pink-500/5 border-purple-600 text-purple-950 font-bold'
-                        : 'border-transparent text-gray-600 hover:bg-purple-50'
-                    }`}
-                  >
-                    <i
-                      className={`fas ${tab.icon} w-5 text-center ${
-                        active ? 'text-purple-600' : 'text-gray-400'
-                      }`}
-                    />
-                    {tab.label}
-                  </button>
-                );
+                const active=tab.key==='overview';
+                const href={overview:'/profile',orders:'/customerportal/orders',wishlist:'/customerportal/wishlist',addresses:'/customerportal/profile'}[tab.key];
+                return <Link key={tab.key} href={href} aria-current={active?'page':undefined} className={`w-full px-4 py-2.5 text-sm rounded-lg flex items-center gap-3 transition-all border-l-4 ${active?'bg-gradient-to-r from-purple-600/10 to-pink-500/5 border-purple-600 text-purple-950 font-bold':'border-transparent text-gray-600 hover:bg-purple-50'}`}><i className={`fas ${tab.icon} w-5 text-center`} aria-hidden="true" />{tab.label}</Link>;
               })}
             </div>
           </aside>
@@ -217,15 +99,15 @@ export default function ProfilePage() {
                 <div>
                   <h2 className="text-2xl font-black text-purple-950">Profile Settings</h2>
                   <p className="text-xs text-gray-500 mt-1">
-                    Manage your public details and default shipment settings.
+                    Manage your account details. Shipping addresses are managed in the customer dashboard.
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-green-100 text-green-700 text-xs font-bold rounded-full">
-                  <span className="w-1.5 h-1.5 bg-green-500 rounded-full" /> Verified Profile
+                  <span className="w-1.5 h-1.5 bg-green-500 rounded-full" /> Email verified
                 </span>
               </div>
 
-              <form className="space-y-6" onSubmit={handleSubmit}>
+              <form className="space-y-6" onSubmit={handleSubmit}><fieldset disabled={isSaving} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Full Name */}
                   <div className="space-y-1.5">
@@ -311,7 +193,9 @@ export default function ProfilePage() {
                         onChange={(e) => handleFieldChange('region', e.target.value)}
                         className="w-full pl-9 pr-4 py-3 rounded-xl border border-purple-200 focus:border-purple-500 focus:ring-2 focus:ring-purple-200 outline-none transition bg-white/60 text-sm font-medium text-gray-800 appearance-none"
                       >
-                        {REGIONS.map((r) => (
+                        <option value="" disabled>Select region</option>
+                         {formValues.region && !REGIONS.some(r=>r.value===formValues.region) && <option value={formValues.region} disabled>Existing region: {formValues.region}</option>}
+                         {REGIONS.map((r) => (
                           <option key={r.value} value={r.value}>
                             {r.label}
                           </option>
@@ -329,7 +213,7 @@ export default function ProfilePage() {
                       htmlFor="profile-address"
                       className="text-xs font-bold text-purple-900 uppercase tracking-wider block"
                     >
-                      Shipping Address
+                      Profile Address (not a checkout address)
                     </label>
                     <div className="relative">
                       <span className="absolute top-3.5 left-0 flex items-start pl-3.5 text-purple-400">
@@ -378,11 +262,11 @@ export default function ProfilePage() {
                     {isSaving ? 'Saving…' : 'Save Changes'}
                   </button>
                 </div>
-              </form>
+              </fieldset></form>
             </div>
           </section>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

@@ -10,68 +10,61 @@ import {
 } from 'lucide-react';
 import { fetchCommissionsLog } from '@/actions/affiliateActions';
 
+function formatCommission(item) {
+  const date = item.created_at ? new Date(item.created_at) : null;
+  const status = typeof item.status === 'string' ? item.status.trim().toLowerCase() : '';
+  const amount = item.amount;
+  return {
+    id: item.id,
+    orderId: item.order_id || 'Not available',
+    productName: 'Not available',
+    date: date && Number.isFinite(date.getTime()) ? date.toLocaleDateString('en-US', {
+      month: 'short', day: '2-digit', year: 'numeric'
+    }) : 'Not available',
+    saleAmount: 'Not verified',
+    rate: 'Not verified',
+    commission: (typeof amount === 'number' || typeof amount === 'string') &&
+      String(amount).trim() !== '' && Number.isFinite(Number(amount))
+      ? String(amount) : 'Not available',
+    type: 'Not verified',
+    status: status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unknown'
+  };
+}
+
 export default function CommissionsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [commissions, setCommissions] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  // Dynamic user ID handled inside Server Action
-  const affiliateId = 'CURRENT_USER_ID';
+  const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
+
     async function loadCommissions() {
-      setLoading(true);
-      const data = await fetchCommissionsLog(affiliateId);
-
-      const formatted = data.map((item) => {
-        const saleAmt = Number(item.sale_amount || 0);
-        const commAmt = Number(item.amount || 0);
-
-        return {
-          id: item.id ? `COMM-${item.id.slice(0, 4).toUpperCase()}` : 'COMM-0000',
-          productName: item.products?.title || item.product_name || 'Commissionable Item',
-          orderId: item.order_id ? `ORD-${item.order_id.slice(0, 4).toUpperCase()}` : 'ORD-N/A',
-          date: new Date(item.created_at).toLocaleDateString('en-US', {
-            month: 'short',
-            day: '2-digit',
-            year: 'numeric'
-          }),
-          saleAmount: `$${saleAmt.toFixed(2)}`,
-          rate: item.type === 'override' ? '1% Tier Bonus' : `${item.rate || 10}%`,
-          commission: `$${commAmt.toFixed(2)}`,
-          numericCommission: commAmt,
-          type: item.type === 'override' ? `Sub-Affiliate (${item.source_user || 'Team'})` : 'Direct Sale',
-          status: item.status ? item.status.charAt(0).toUpperCase() + item.status.slice(1) : 'Pending'
-        };
-      });
-
-      setCommissions(formatted);
-      setLoading(false);
+      try {
+        const data = await fetchCommissionsLog();
+        if (!Array.isArray(data)) throw new Error('Invalid commission response');
+        if (active) setCommissions(data.map(formatCommission));
+      } catch {
+        if (active) setError('Unable to load commission records. Please try again.');
+      } finally {
+        if (active) setLoading(false);
+      }
     }
 
     loadCommissions();
+    return () => { active = false; };
   }, []);
 
   const filteredCommissions = commissions.filter(item => {
-    const matchesSearch = item.productName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          item.orderId.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          item.id.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === 'All' || item.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    const search = searchTerm.trim().toLowerCase();
+    const matchesSearch = [item.id, item.orderId, item.productName]
+      .some(value => value.toLowerCase().includes(search));
+    return matchesSearch && (statusFilter === 'All' || item.status === statusFilter);
   });
 
-  // Calculate Aggregates
-  const totalEarned = commissions.reduce((acc, curr) => acc + curr.numericCommission, 0).toFixed(2);
-  const clearedReady = commissions
-    .filter(c => c.status === 'Cleared')
-    .reduce((acc, curr) => acc + curr.numericCommission, 0).toFixed(2);
-  const approvedHolding = commissions
-    .filter(c => c.status === 'Approved')
-    .reduce((acc, curr) => acc + curr.numericCommission, 0).toFixed(2);
-  const pendingAudit = commissions
-    .filter(c => c.status === 'Pending')
-    .reduce((acc, curr) => acc + curr.numericCommission, 0).toFixed(2);
+  const unavailable = loading ? 'Loading...' : 'Not verified';
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
@@ -80,7 +73,7 @@ export default function CommissionsPage() {
       <div>
         <h1 className="text-2xl font-black text-slate-900 tracking-tight">Commissions Log</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Detailed itemized record of all your direct sales commissions and sub-affiliate override bonuses.
+          Latest 100 recorded commissions. Status and amount are historical records, not verified clearance or payment.
         </p>
       </div>
 
@@ -89,26 +82,26 @@ export default function CommissionsPage() {
         
         <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Earned</p>
-          <p className="text-xl font-black text-slate-900 mt-1">${totalEarned}</p>
-          <span className="text-[10px] text-purple-600 font-bold mt-1 inline-block">All Time Yield</span>
+          <p className="text-xl font-black text-slate-900 mt-1">{unavailable}</p>
+          <span className="text-[10px] text-purple-600 font-bold mt-1 inline-block">Requires verified commission ledger</span>
         </div>
 
         <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Cleared & Ready</p>
-          <p className="text-xl font-black text-emerald-600 mt-1">${clearedReady}</p>
-          <span className="text-[10px] text-emerald-600 font-bold mt-1 inline-block">Available for Payout</span>
+          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Payout Availability</p>
+          <p className="text-xl font-black text-emerald-600 mt-1">{unavailable}</p>
+          <span className="text-[10px] text-emerald-600 font-bold mt-1 inline-block">Requires verified payout eligibility</span>
         </div>
 
         <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Approved (Holding)</p>
-          <p className="text-xl font-black text-purple-600 mt-1">${approvedHolding}</p>
-          <span className="text-[10px] text-slate-400 font-medium mt-1 inline-block">Matures in 14 days</span>
+          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Commission Hold</p>
+          <p className="text-xl font-black text-purple-600 mt-1">{unavailable}</p>
+          <span className="text-[10px] text-slate-400 font-medium mt-1 inline-block">7-day hold after verified delivery</span>
         </div>
 
         <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pending Audit</p>
-          <p className="text-xl font-black text-amber-500 mt-1">${pendingAudit}</p>
-          <span className="text-[10px] text-amber-600 font-medium mt-1 inline-block">Awaiting Clearance</span>
+          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pending Clearance</p>
+          <p className="text-xl font-black text-amber-500 mt-1">{unavailable}</p>
+          <span className="text-[10px] text-amber-600 font-medium mt-1 inline-block">Requires verified settlement records</span>
         </div>
 
       </div>
@@ -120,7 +113,7 @@ export default function CommissionsPage() {
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input 
             type="text"
-            placeholder="Search order ID, product, or comm ID..."
+            placeholder="Search order ID or commission ID..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2.5 text-slate-800 focus:outline-none focus:border-purple-600 focus:bg-white transition-all"
@@ -128,7 +121,7 @@ export default function CommissionsPage() {
         </div>
 
         <div className="flex gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
-          {['All', 'Cleared', 'Approved', 'Pending', 'Rejected'].map((status) => (
+          {['All', ...new Set(['Cleared', 'Approved', 'Pending', 'Held', 'Paid', 'Rejected', ...commissions.map(item => item.status)])].map((status) => (
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
@@ -156,8 +149,8 @@ export default function CommissionsPage() {
                 <th className="py-3.5 px-4">Source Type</th>
                 <th className="py-3.5 px-4 text-right">Sale Total</th>
                 <th className="py-3.5 px-4 text-right">Rate</th>
-                <th className="py-3.5 px-4 text-right">Commission</th>
-                <th className="py-3.5 px-4 text-center">Status</th>
+                <th className="py-3.5 px-4 text-right">Recorded Amount</th>
+                <th className="py-3.5 px-4 text-center">Recorded Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -173,14 +166,14 @@ export default function CommissionsPage() {
                     
                     {/* ID & Date */}
                     <td className="py-3.5 px-4">
-                      <p className="font-bold text-slate-900">{item.id}</p>
+                      <p className="font-bold text-slate-900 break-all">{item.id}</p>
                       <p className="text-[10px] text-slate-400 mt-0.5">{item.date}</p>
                     </td>
 
                     {/* Product & Order */}
                     <td className="py-3.5 px-4">
                       <p className="font-bold text-slate-800 line-clamp-1">{item.productName}</p>
-                      <span className="text-[10px] text-purple-600 font-mono font-semibold">{item.orderId}</span>
+                      <span className="text-[10px] text-purple-600 font-mono font-semibold break-all">{item.orderId}</span>
                     </td>
 
                     {/* Source Type */}
@@ -201,7 +194,7 @@ export default function CommissionsPage() {
                     </td>
 
                     {/* Commission */}
-                    <td className="py-3.5 px-4 text-right font-black text-emerald-600">
+                    <td className="py-3.5 px-4 text-right font-black text-slate-700">
                       {item.commission}
                     </td>
 
@@ -214,7 +207,9 @@ export default function CommissionsPage() {
                           ? 'bg-purple-50 text-purple-700 border-purple-200'
                           : item.status === 'Pending'
                           ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                          : item.status === 'Rejected' || item.status === 'Reversed' || item.status === 'Refunded'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}>
                         {item.status === 'Cleared' && <CheckCircle2 className="w-3 h-3" />}
                         {item.status === 'Approved' && <CheckCircle2 className="w-3 h-3" />}
@@ -231,9 +226,9 @@ export default function CommissionsPage() {
           </table>
         </div>
 
-        {!loading && filteredCommissions.length === 0 && (
-          <div className="p-8 text-center text-slate-400 text-xs">
-            No commission records found.
+        {!loading && (error || filteredCommissions.length === 0) && (
+          <div role={error ? 'alert' : undefined} className="p-8 text-center text-slate-500 text-xs">
+            {error || 'No commission records found matching your filters.'}
           </div>
         )}
       </div>

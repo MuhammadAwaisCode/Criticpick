@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { getAccount, isActiveCustomer } from '@/lib/permissions.js';
 import {
-  User,
   Mail,
   Lock,
   Eye,
@@ -29,23 +29,19 @@ export default function CustomerSignIn() {
 
   // UI States
   const [showPassword, setShowPassword] = useState(false);
-  const [avatarLetter, setAvatarLetter] = useState('?');
+  const avatarLetter = formValues.identifier.trim().charAt(0).toUpperCase() || '?';
 
   function handleFieldChange(field, value) {
     setFormValues((prev) => ({ ...prev, [field]: value }));
     setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
     setAuthError('');
 
-    if (field === 'identifier') {
-      const trimmed = value.trim();
-      setAvatarLetter(trimmed ? trimmed.charAt(0).toUpperCase() : '?');
-    }
   }
 
   function validate() {
     const nextErrors = {};
     if (!formValues.identifier.trim()) {
-      nextErrors.identifier = 'Please enter your email or username';
+      nextErrors.identifier = 'Please enter your email address';
     }
     if (!formValues.password) {
       nextErrors.password = 'Password is required';
@@ -57,63 +53,38 @@ export default function CustomerSignIn() {
   // Supabase Form Submission Handler
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!validate()) return;
+    if (isSubmitting || isGoogleLoading || !validate()) return;
 
     setIsSubmitting(true);
     setAuthError('');
 
+    let signedIn = false;
     try {
-      let emailToSubmit = formValues.identifier.trim();
-
-      // Step 1: Resolve Username if Email format is not provided
-      if (!emailToSubmit.includes('@')) {
-        const { data: userData, error: usernameError } = await supabase
-          .from('profiles')
-          .select('email')
-          .eq('username', emailToSubmit)
-          .maybeSingle();
-
-        if (usernameError || !userData?.email) {
-          throw new Error('Username not found. Please enter a valid email address.');
-        }
-        emailToSubmit = userData.email;
+      const email = formValues.identifier.trim().toLowerCase();
+      if (!email.includes('@')) {
+        setAuthError('Please use your email address. Username sign-in is not available yet.');
+        return;
       }
-
-      // Step 2: Authenticate User with Password
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: emailToSubmit.toLowerCase(),
-        password: formValues.password,
+        email, password: formValues.password,
       });
-
       if (error) throw error;
-
-      const user = data?.user;
-
-      // Step 3: Verify Role & Status from Profiles
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role, status')
-        .eq('id', user.id)
-        .maybeSingle();
-
-      const accountStatus = profile?.status || user?.user_metadata?.status;
-      const accountRole = profile?.role || user?.user_metadata?.role;
-
-      if (accountRole && accountRole !== 'customer') {
-        await supabase.auth.signOut();
-        throw new Error('Access denied. Please use the appropriate portal for your account type.');
+      signedIn = true;
+      if (!data?.session || !isActiveCustomer(await getAccount(supabase))) {
+        throw new Error('Customer portal access denied');
       }
-
-      if (accountStatus === 'blocked' || accountStatus === 'suspended') {
-        await supabase.auth.signOut();
-        throw new Error('🚫 Your account has been suspended or blocked. Please contact support.');
+      router.replace('/profile');
+    } catch {
+      let logoutFailed = false;
+      if (signedIn) {
+        try {
+          const { error } = await supabase.auth.signOut({ scope: 'local' });
+          logoutFailed = Boolean(error);
+        } catch { logoutFailed = true; }
       }
-
-      // Redirect on Success
-      router.push('/profile');
-    } catch (err) {
-      console.error('Customer Login Error:', err);
-      setAuthError(err.message || 'Invalid email/username or password.');
+      setAuthError(logoutFailed
+        ? 'Could not clear the session. Please sign out before trying again.'
+        : 'Sign-in failed or customer access is restricted. Please check your credentials or contact support.');
     } finally {
       setIsSubmitting(false);
     }
@@ -121,6 +92,7 @@ export default function CustomerSignIn() {
 
   // Supabase Google OAuth Handler
   async function handleGoogleSignIn() {
+    if (isSubmitting || isGoogleLoading) return;
     setIsGoogleLoading(true);
     setAuthError('');
 
@@ -135,21 +107,19 @@ export default function CustomerSignIn() {
 
       if (error) throw error;
     } catch (err) {
-      console.error('Google Auth Error:', err);
       setAuthError('Could not connect to Google authentication.');
       setIsGoogleLoading(false);
     }
   }
 
-  const isEmailInput = formValues.identifier.includes('@');
 
   return (
-    <div className="bg-[linear-gradient(135deg,_#f1e1e6_0%,_#d1a3c7_50%,_#7a6fb0_100%)] min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
-      <div className="bg-white p-6 rounded-2xl shadow-xl w-full max-w-[380px] border border-purple-200 my-4">
+    <div className="bg-stone-50 min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
+      <div className="bg-white p-5 sm:p-7 rounded-lg shadow-sm w-full max-w-md border border-stone-200 my-4">
         
         {/* Header */}
         <div className="flex flex-col items-center mb-3">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[11px] font-semibold mb-3 border border-purple-200">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-semibold mb-3 border border-purple-200">
             <ShoppingBag className="w-3 h-3 text-purple-700" />
             Customer Portal
           </span>
@@ -176,19 +146,19 @@ export default function CustomerSignIn() {
           
           {/* Email / Username Field */}
           <div className="mb-3">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">
-              Email or Username
+            <label className="block text-xs font-semibold text-purple-900 mb-1">
+              Email Address
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
-                {isEmailInput ? <Mail className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+                <Mail className="w-3.5 h-3.5" />
               </div>
               <input
                 type="text"
                 id="email-input"
                 value={formValues.identifier}
                 onChange={(e) => handleFieldChange('identifier', e.target.value)}
-                placeholder="email@domain.com or username"
+                placeholder="email@domain.com"
                 disabled={isSubmitting || isGoogleLoading}
                 className={`w-full pl-9 pr-3 py-2 text-xs border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.identifier ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -204,7 +174,7 @@ export default function CustomerSignIn() {
 
           {/* Password Field */}
           <div className="mb-2">
-            <label className="block text-[11px] font-semibold text-purple-900 mb-1">Password</label>
+            <label className="block text-xs font-semibold text-purple-900 mb-1">Password</label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-purple-400">
                 <Lock className="w-3.5 h-3.5" />
@@ -216,7 +186,7 @@ export default function CustomerSignIn() {
                 onChange={(e) => handleFieldChange('password', e.target.value)}
                 placeholder="••••••••"
                 disabled={isSubmitting || isGoogleLoading}
-                className={`w-full pl-9 pr-3 py-2 text-xs border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
+                className={`w-full pl-9 pr-9 py-2 text-xs border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.password ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
                 }`}
               />
@@ -239,7 +209,7 @@ export default function CustomerSignIn() {
           <div className="mb-4 text-right">
             <Link
               href="/forgot-password"
-              className="text-[11px] font-semibold text-purple-700 hover:text-purple-900 hover:underline transition"
+              className="text-xs font-semibold text-purple-700 hover:text-purple-900 hover:underline transition"
             >
               Forgot Password?
             </Link>
