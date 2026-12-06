@@ -7,7 +7,6 @@ import { useUser } from '@/context/UserContext';
 import ProductCard from '@/components/ProductCard';
 import { fetchPublicStorefront } from '@/actions/storefrontActions';
 
-const preview = process.env.NODE_ENV === 'development';
 const panel = 'min-w-0 rounded-lg border border-stone-200 bg-white p-3.5 sm:p-5';
 const heading = 'text-base font-extrabold leading-tight tracking-tight text-stone-900 sm:text-xl';
 const categoryUrl = name => '/products?category=' + encodeURIComponent(name);
@@ -160,27 +159,14 @@ function ScrollableProductRow({ title, subtitle, seeAllHref, products }) {
   );
 }
 
-function Preview({ title, embedded = false }) {
-  if (!preview) return null;
-  return (
-    <section className={embedded ? undefined : panel} aria-label={embedded ? title : undefined}>
-      {!embedded && <h2 className={heading}>{title}</h2>}
-      <p className="mt-1 text-xs text-stone-600">Development preview</p>
-      <div aria-hidden="true" className="mt-3 flex gap-3 overflow-x-auto pb-1">
-        {Array.from({ length: 6 }, (_, i) => <div key={i} className="w-28 shrink-0 overflow-hidden rounded-md border border-stone-200 sm:w-32">
-          <div className="grid aspect-[5/3] place-items-center bg-stone-100 text-stone-400"><i className="far fa-image" /></div>
-          <div className="space-y-2 p-2"><div className="h-2 w-5/6 rounded bg-stone-200" />
-            <div className="h-1.5 w-1/2 rounded bg-stone-200" /><div className="h-2.5 w-1/3 rounded bg-stone-300" /></div>
-        </div>)}
-      </div>
-    </section>
-  );
+function EmptyState({ children }) {
+  return <p className="mt-3 rounded-md bg-stone-50 px-4 py-5 text-sm text-stone-600">{children}</p>;
 }
 
-function Shelf({ title, products = [], href = '/products' }) {
+function Shelf({ title, products = [], href = '/products', message = 'No items to display yet.' }) {
   return products.length
     ? <ScrollableProductRow title={title} products={products} seeAllHref={href} />
-    : <Preview title={title} />;
+    : <section className={panel}><h2 className={heading}>{title}</h2><EmptyState>{message}</EmptyState></section>;
 }
 
 const directoryStyles = {
@@ -191,45 +177,36 @@ const directoryStyles = {
 };
 
 function Directory({ title, kind, entries = [] }) {
-  if (!entries.length && !preview) return null;
   const [columns, layout, icon] = directoryStyles[kind];
-  const items = entries.length ? entries : Array(kind === 'articles' || kind === 'brands' ? 4 : 3).fill(null);
   return (
     <section className={panel}>
       <h2 className={heading}>{title}</h2>
-      {!entries.length && <p className="mt-1 text-xs text-stone-600">Development preview</p>}
-      <ul className={'mt-3 grid gap-2 ' + columns}>
-        {items.map((item, i) => <li key={item?.id ?? i} className={'min-w-0 rounded-md border border-stone-200 ' + layout}>
+      {entries.length === 0 ? <EmptyState>{kind === 'articles' ? 'No articles to display yet.' : 'No featured listings to display yet.'}</EmptyState> : <ul className={'mt-3 grid gap-2 ' + columns}>
+        {entries.map((item, i) => <li key={item?.id ?? i} className={'min-w-0 rounded-md border border-stone-200 ' + layout}>
           <div aria-hidden="true" className={kind === 'articles' ? 'grid aspect-[2/1] place-items-center bg-stone-100 text-stone-500'
             : kind === 'creators' ? 'grid h-11 w-11 shrink-0 place-items-center rounded-full bg-rose-50 text-purple-800' : 'text-purple-800'}>
             <i className={icon} />
           </div>
-          {item ? <span className="block p-2 text-sm font-bold">{item.title}</span>
-            : <div aria-hidden="true" className={kind === 'articles' ? 'space-y-2 p-3' : 'min-w-8 flex-1 py-2'}>
-              <div className="h-2 w-12 max-w-full rounded bg-stone-200" />
-              {kind !== 'brands' && <div className="mt-2 h-1.5 w-8 rounded bg-stone-200" />}
-            </div>}
+          <span className="block p-2 text-sm font-bold">{item.title}</span>
         </li>)}
-      </ul>
+      </ul>}
     </section>
   );
 }
 
 function Advertisement({ google = false, side = false, compact = false }) {
-  if (!preview) return null;
   const style = google ? 'border-dashed bg-white text-stone-700' : side
     ? 'bg-purple-950 text-white lg:min-h-44' : compact ? 'bg-stone-800 text-white' : 'bg-[#f5e4ea] text-purple-950';
   return (
     <aside className={'relative isolate flex min-h-16 min-w-0 flex-col justify-center overflow-hidden rounded-lg border border-stone-200 px-5 py-3 sm:px-7 ' + style}>
       {!google && <div aria-hidden="true" className="absolute -right-8 -z-10 h-40 w-40 rotate-12 rounded-3xl border-[14px] border-current opacity-10" />}
-      <strong className="text-sm sm:text-base">{google ? 'Google advertisement' : 'Criticpick Sponsored Advertisement'}</strong>
-      <small>Development preview · {side ? 'Side banner' : compact ? 'Discovery banner' : 'Banner placement'}</small>
+      <strong className="text-sm sm:text-base">{google ? 'Google Advertisement' : 'Criticpick Sponsored Advertisement'}</strong>
+      <small>Reserved advertisement space</small>
     </aside>
   );
 }
 
 function Discovery({ products, loading, error }) {
-  if (!products.length && !loading && !error && !preview) return null;
   return (
     <section id="more-to-explore" className={panel} aria-busy={loading}>
       <h2 className={heading}>More to Explore</h2>
@@ -238,7 +215,7 @@ function Discovery({ products, loading, error }) {
               <p role={error ? 'alert' : 'status'} className="text-sm text-stone-700">{error || 'Loading the catalogue…'}</p></div>
         : products.length ? <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">
           {products.map(product => <ProductCard key={product.id} product={product} />)}
-        </div> : <Preview title="Additional catalogue listings" embedded />}
+        </div> : <EmptyState>No additional products to display.</EmptyState>}
     </section>
   );
 }
@@ -273,6 +250,7 @@ export default function HomePage() {
     if (group >= 0 && shelves[group].length < 6) shelves[group].push(product);
     else discovery.push(product);
   }
+  const catalogueMessage = loading ? 'Loading the catalogue?' : error || 'No products to display yet.';
   const pair = 'grid min-w-0 gap-3 lg:grid-cols-2';
   return (
     <div className="min-w-0 bg-stone-50 text-stone-900">
@@ -295,7 +273,7 @@ export default function HomePage() {
           {isGuest && <><Link href="/signin/customer">Sign in</Link><Link href="/signup/customer">Create account</Link></>}
           <Link href="/customerportal/wishlist">View wishlist</Link>
         </nav>
-        <Shelf title="Criticpick Products" />
+        <Shelf title="Criticpick Products" products={featured} message={catalogueMessage} />
         {featured.length > 0 ? <Shelf title="Featured Products" products={featured} />
           : <section className={panel}><h2 className={heading}>Featured Products</h2>
             <div className="mt-3 flex items-center gap-3 rounded-md bg-stone-50 px-4 py-5">
@@ -303,19 +281,19 @@ export default function HomePage() {
               <p role={error ? 'alert' : 'status'} className="text-sm text-stone-700">
               {loading ? 'Loading the catalogue…' : error || 'No products have been published yet.'}
             </p></div></section>}
-        {preview && <div className={pair}>
-          {["Today's Deals", 'New Arrivals', 'Personalized Picks', 'Trending Products', 'Best Sellers', 'Recently Viewed Products']
+        <div className={pair}>
+          {["Today's Deals", 'New Arrivals', 'Personalized Recommendations', 'Trending Products', 'Best Sellers', 'Recently Viewed Products']
             .map(title => <Shelf key={title} title={title} />)}
-        </div>}
-        {(preview || shelves.some(list => list.length)) && <div className={pair}>
-          {groups.map(([title, category], i) => <Shelf key={category} title={title} products={shelves[i]} href={categoryUrl(category)} />)}
-        </div>}
-        {preview && <div className="grid gap-3 lg:grid-cols-[3fr_1fr]"><Shelf title="Sponsored Products" /><Advertisement side /></div>}
-        {preview && <div className={pair}><Directory kind="stores" title="Featured Vendor Stores" /><Directory kind="brands" title="Shop by Brand" /></div>}
-        <Directory kind="creators" title="Creator’s Picks" />
+        </div>
+        <div className={pair}>
+          {groups.map(([title, category], i) => <Shelf key={category} title={title} products={shelves[i]} message={catalogueMessage} href={categoryUrl(category)} />)}
+        </div>
+        <div className="grid gap-3 lg:grid-cols-[3fr_1fr]"><Shelf title="Sponsored Products" /><Advertisement side /></div>
+        <div className={pair}><Directory kind="stores" title="Featured Vendor Stores" /><Directory kind="brands" title="Featured Brands" /></div>
+        <Directory kind="creators" title="Featured Creators" />
         <Advertisement compact />
         <Link href="/products" className="block rounded-lg bg-purple-900 px-5 py-3 font-bold text-white hover:underline">Continue browsing the marketplace →</Link>
-        {!loading && !error && <Discovery products={discovery} />}
+        <Discovery products={discovery} loading={loading} error={error} />
         <Advertisement google />
         <Directory kind="articles" title="Latest Blogs and Buying Guides" />
         <nav aria-label="Marketplace footer navigation" className="flex flex-wrap justify-between gap-3 px-2 py-3 text-sm font-bold text-purple-900">
