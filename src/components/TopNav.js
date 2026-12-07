@@ -1,23 +1,27 @@
 'use client';
-
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { 
-  BsCart, 
-  BsSearch, 
-  BsGeoAlt, 
-  BsChevronDown, 
-  BsChevronRight, 
-  BsX, 
-  BsBoxArrowRight, 
-  BsPerson 
+import {
+  BsCart,
+  BsSearch,
+  BsGeoAlt,
+  BsChevronDown,
+  BsChevronRight,
+  BsX,
+  BsBoxArrowRight,
+  BsPerson,
+  BsPlusLg,
+  BsDashLg
 } from 'react-icons/bs';
-
 import { createClient } from '@/lib/supabase/client';
 import { useCart } from '@/context/CartContext';
 import { useUser } from '@/context/UserContext';
-import { accountDestination, signInDestination, catalogueDestination } from '@/lib/storefront-navigation';
+import {
+  accountDestination,
+  signInDestination,
+  catalogueDestination
+} from '@/lib/storefront-navigation';
 
 const CATEGORIES = [
   'Arts & Crafts',
@@ -26,7 +30,13 @@ const CATEGORIES = [
   'Cosmetics',
   'Home & Kitchen',
 ];
-const FASHION_SUBCATEGORIES = ['Boys Fashion', 'Girls Fashion', 'Women', "Men's"];
+
+const FASHION_SUBCATEGORIES = [
+  'Boys Fashion',
+  'Girls Fashion',
+  'Women',
+  "Men's"
+];
 
 const LANGUAGES = [
   { code: 'EN', label: 'English - EN', flag: '🇬🇧' },
@@ -40,21 +50,43 @@ const SIGNIN_ROLES = [
   { label: 'The Affiliater', href: '/signin/affiliater' },
 ];
 
+export default function TopNav() {
+  const { user, role } = useUser();
+  const isAuthenticated = Boolean(user?.id);
+  const userName = user?.email?.split('@')[0] || '';
+  const accountHref = accountDestination(role, isAuthenticated);
+  const { cartCount } = useCart();
+  const [supabase] = useState(() => createClient());
+  const router = useRouter();
+
+  const [openDropdown, setOpenDropdown] = useState(null);
+  const [isSubMenuOpen, setIsSubMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const selectedLanguage = 'EN';
+  const [showSignInPopup, setShowSignInPopup] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const logoutPending = useRef(false);
+  const [logoutError, setLogoutError] = useState('');
 
   // --- Location State & Handlers ---
-  const [location, setLocation] = useState({ 
-    city: '', 
-    country: 'Pakistan', 
+  const [location, setLocation] = useState({
+    city: '',
+    country: 'Pakistan',
     displayLabel: 'Pakistan',
     lat: null,
     lng: null
   });
+
   const [isLocOpen, setIsLocOpen] = useState(false);
   const [locLoading, setLocLoading] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState(15); // Map Zoom Level State
-  const locModalRef = useRef(null);
+  const [zoomLevel, setZoomLevel] = useState(15);
 
+  const locModalRef = useRef(null);
+  const locationTrigger = useRef(null);
   const navRef = useRef(null);
+
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -63,11 +95,12 @@ const SIGNIN_ROLES = [
   // Auto-detect location on load / check localStorage
   useEffect(() => {
     const saved = localStorage.getItem('criticpick_user_location');
+
     if (saved) {
-      try { 
-        setLocation(JSON.parse(saved)); 
-      } catch (e) { 
-        fetchIPLocation(); 
+      try {
+        setLocation(JSON.parse(saved));
+      } catch (e) {
+        fetchIPLocation();
       }
     } else {
       fetchIPLocation();
@@ -81,27 +114,29 @@ const SIGNIN_ROLES = [
         setIsLocOpen(false);
       }
     };
+
     document.addEventListener('mousedown', handleClickOutside);
+
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   // Helper to extract detailed Area + City + Country from OpenStreetMap
   const formatDetailedAddress = (address) => {
-    const area = 
-      address?.suburb || 
-      address?.neighbourhood || 
-      address?.quarter || 
-      address?.residential || 
-      address?.road || 
-      address?.district || 
+    const area =
+      address?.suburb ||
+      address?.neighbourhood ||
+      address?.quarter ||
+      address?.residential ||
+      address?.road ||
+      address?.district ||
       '';
 
-    const city = 
-      address?.city || 
-      address?.town || 
-      address?.village || 
-      address?.municipality || 
-      address?.county || 
+    const city =
+      address?.city ||
+      address?.town ||
+      address?.village ||
+      address?.municipality ||
+      address?.county ||
       '';
 
     const country = address?.country || '';
@@ -117,6 +152,7 @@ const SIGNIN_ROLES = [
     try {
       const res = await fetch('https://ipapi.co/json/');
       const data = await res.json();
+
       if (data && data.country_name) {
         const city = data.city || '';
         const region = data.region || '';
@@ -145,15 +181,18 @@ const SIGNIN_ROLES = [
       alert('Geolocation is not supported by your browser.');
       return;
     }
+
     setLocLoading(true);
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         try {
           const { latitude, longitude } = pos.coords;
+
           const res = await fetch(
             `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`
           );
+
           const data = await res.json();
 
           if (data && data.address) {
@@ -170,7 +209,7 @@ const SIGNIN_ROLES = [
             };
 
             setLocation(locData);
-            setZoomLevel(16); // Reset zoom to detailed street level on precise lock
+            setZoomLevel(16);
             localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
             setIsLocOpen(false);
           }
@@ -187,15 +226,19 @@ const SIGNIN_ROLES = [
     );
   };
 
-  // Logout Handler Function
+  // Logout Handler
   async function handleLogout() {
     if (logoutPending.current) return;
+
     logoutPending.current = true;
     setLogoutError('');
+
     try {
       setIsLoggingOut(true);
       closeAll();
+
       const { error } = await supabase.auth.signOut();
+
       if (error) throw error;
 
       router.replace(signInDestination(role));
@@ -208,20 +251,35 @@ const SIGNIN_ROLES = [
     }
   }
 
+  // Sign-in popup
   useEffect(() => {
-    if (isAuthenticated) { setShowSignInPopup(false); return; }
+    if (isAuthenticated) {
+      setShowSignInPopup(false);
+      return;
+    }
+
     if (mounted) {
       let hasSeenPopup;
-      try { hasSeenPopup = sessionStorage.getItem('hasSeenSignInPopup'); } catch { return; }
-      
+
+      try {
+        hasSeenPopup = sessionStorage.getItem('hasSeenSignInPopup');
+      } catch {
+        return;
+      }
+
       if (!hasSeenPopup) {
         setShowSignInPopup(true);
-        try { sessionStorage.setItem('hasSeenSignInPopup', 'true'); } catch { /* storage unavailable */ }
-        
+
+        try {
+          sessionStorage.setItem('hasSeenSignInPopup', 'true');
+        } catch {
+          /* storage unavailable */
+        }
+
         const timer = setTimeout(() => {
           setShowSignInPopup(false);
         }, 20000);
-        
+
         return () => clearTimeout(timer);
       }
     }
@@ -246,38 +304,76 @@ const SIGNIN_ROLES = [
     setIsLocOpen(false);
   };
 
+  // Close dropdowns on outside click
   useEffect(() => {
     function handleClickOutside(event) {
-      if (locModalRef.current && !locModalRef.current.contains(event.target)) setIsLocOpen(false);
-      if (navRef.current && !navRef.current.contains(event.target)) {
+      if (
+        navRef.current &&
+        !navRef.current.contains(event.target)
+      ) {
         closeAll();
       }
     }
+
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
   }, []);
 
+  // Keyboard Escape handler
   useEffect(() => {
     function handleEscape(event) {
       if (event.key !== 'Escape') return;
-      if (locModalRef.current?.contains(document.activeElement)) locationTrigger.current?.focus();
+
+      if (locModalRef.current?.contains(document.activeElement)) {
+        locationTrigger.current?.focus();
+      }
+
       closeAll();
     }
+
     document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
+
+    return () => {
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, []);
 
   function handleSearchSubmit(event) {
     event.preventDefault();
     closeAll();
-    router.push(catalogueDestination(searchQuery, selectedCategory));
+
+    router.push(
+      catalogueDestination(searchQuery, selectedCategory)
+    );
   }
 
   function handleCategoryPick(category) {
     setSelectedCategory(category);
     closeAll();
-    router.push(catalogueDestination(searchQuery, category));
+
+    router.push(
+      catalogueDestination(searchQuery, category)
+    );
   }
+
+  // Map Zoom & Embed URL
+  const handleZoomIn = () => {
+    setZoomLevel((prev) => Math.min(prev + 1, 20));
+  };
+
+  const handleZoomOut = () => {
+    setZoomLevel((prev) => Math.max(prev - 1, 3));
+  };
+
+  const mapQuery =
+    location?.lat && location?.lng
+      ? `${location.lat},${location.lng}`
+      : encodeURIComponent(location?.displayLabel || 'Pakistan');
+
+  const mapEmbedUrl = `https://maps.google.com/maps?q=${mapQuery}&z=${zoomLevel}&output=embed`;
 
   return (
     <nav
@@ -290,68 +386,116 @@ const SIGNIN_ROLES = [
         className="flex items-center px-1.5 sm:px-2 border border-transparent hover:border-white p-1 cursor-pointer shrink-0"
         onClick={closeAll}
       >
-        <img src="/logo.png" alt="" width="32" height="32" className="mr-1.5 h-7 w-7 object-contain sm:h-8 sm:w-8" />
-        <span className="text-lg sm:text-xl font-bold italic">Criticpick</span>
+        <img
+          src="/logo.png"
+          alt=""
+          width="32"
+          height="32"
+          className="mr-1.5 h-7 w-7 object-contain sm:h-8 sm:w-8"
+        />
+
+        <span className="text-lg sm:text-xl font-bold italic">
+          Criticpick
+        </span>
       </Link>
 
       {/* Live Location Widget */}
-      <div className="inline-block md:relative" ref={locModalRef}>
-        {/* Trigger Button */}
+      <div
+        className="inline-block md:relative"
+        ref={locModalRef}
+      >
         <button
           type="button"
           ref={locationTrigger}
-          aria-controls={isLocOpen ? "delivery-location-panel" : undefined}
+          aria-controls={
+            isLocOpen ? 'delivery-location-panel' : undefined
+          }
           aria-expanded={isLocOpen}
-          onClick={() => { setOpenDropdown(null); setShowSignInPopup(false); setFeedback(''); setLocationDraft(location); setIsLocOpen(!isLocOpen); }}
+          onClick={() => {
+            setOpenDropdown(null);
+            setShowSignInPopup(false);
+            setIsLocOpen(!isLocOpen);
+          }}
           className="flex items-center gap-1.5 border border-gray-400 rounded px-2.5 py-1 text-white hover:bg-white/10 transition"
         >
           <BsGeoAlt className="text-white text-sm shrink-0" />
+
           <div className="flex flex-col text-left">
-            <span className="text-[10px] leading-tight text-gray-300">Deliver to</span>
+            <span className="text-[10px] leading-tight text-gray-300">
+              Deliver to
+            </span>
+
             <span className="text-xs font-bold leading-tight truncate max-w-[130px]">
-              {location.split(', ').slice(0, -1).join(', ') || location}
+              {typeof location?.displayLabel === 'string'
+                ? location.displayLabel || 'Pakistan'
+                : 'Pakistan'}
             </span>
           </div>
         </button>
 
-        {/* Live Location Dropdown Modal */}
+        {/* Location Dropdown */}
         {isLocOpen && (
-          <div id="delivery-location-panel" role="region" aria-labelledby="delivery-location-title" className="absolute top-full inset-x-2 md:inset-x-auto md:left-0 mt-2 md:w-72 max-h-[65dvh] overflow-y-auto bg-white rounded-lg shadow-2xl border border-gray-200 p-4 z-50 text-black">
+          <div
+            id="delivery-location-panel"
+            className="absolute top-full left-0 mt-2 w-72 bg-white rounded-lg shadow-2xl border border-gray-200 p-4 z-50 text-black"
+          >
             <div className="flex justify-between items-center mb-3">
-              <h3 id="delivery-location-title" className="text-xs font-bold text-gray-800">Select your live location</h3>
+              <h3 className="text-xs font-bold text-gray-800">Select your live location</h3>
               <button 
                 type="button"
-                aria-label="Close location selector" onClick={() => { setIsLocOpen(false); locationTrigger.current?.focus(); }} 
+                onClick={() => setIsLocOpen(false)} 
                 className="text-gray-400 hover:text-gray-600"
               >
                 <BsX className="text-xl" />
               </button>
             </div>
 
-            <p className="text-xs text-gray-500 mb-2">Browsing preference only. Delivery coverage is confirmed at checkout.</p>
-            <p className="mb-2 text-xs text-gray-600">If you choose precise location, your browser may consult its location provider. Coordinates appear here only. Street address lookup and map preview are unavailable. The place name you confirm is remembered for 30 days.</p>
-            <button type="button" onClick={detectLocation} disabled={locating} className="mb-3 w-full rounded border border-purple-300 p-2 text-sm text-purple-800 disabled:opacity-50">Use Precise Location</button>
-            {process.env.NODE_ENV === 'development' && (
-              <div className="mb-3 text-xs">
-                <p>ipapi.co will receive your IP address and may retain it in its logs. GPS coordinates are never included in this lookup.</p>
-                <button type="button" disabled={locating} onClick={detectApproximateLocation} className="mt-1 rounded border px-3 py-2">Use approximate IP location</button>
+            {/* Live Interactive Google Map with Zoom Controls */}
+            <div className="relative w-full h-36 rounded-lg overflow-hidden mb-3 border border-gray-200 bg-gray-100 shadow-inner">
+              <iframe
+                title="Live Google Map"
+                src={mapEmbedUrl}
+                width="100%"
+                height="100%"
+                className="w-full h-full border-0"
+                loading="lazy"
+              />
+
+              {/* Overlay Zoom Buttons (+ / -) */}
+              <div className="absolute bottom-2 right-2 flex flex-col gap-1 bg-white/95 backdrop-blur rounded shadow-md border border-gray-200 p-0.5 z-10">
+                <button
+                  type="button"
+                  onClick={handleZoomIn}
+                  className="w-6 h-6 flex items-center justify-center bg-white hover:bg-gray-100 active:bg-gray-200 text-gray-700 font-bold rounded text-xs transition border-b border-gray-100"
+                  title="Zoom In"
+                >
+                  <BsPlusLg className="text-[10px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleZoomOut}
+                  className="w-6 h-6 flex items-center justify-center bg-white hover:bg-gray-100 active:bg-gray-200 text-gray-700 font-bold rounded text-xs transition"
+                  title="Zoom Out"
+                >
+                  <BsDashLg className="text-[10px]" />
+                </button>
               </div>
-            )}
-            {validPlace(locationDraft) && <p className="mb-2 break-words text-xs text-gray-700">
-              {ipDetails?.label === locationDraft ? 'Approximate IP location' : 'Place'}: {ipDetails?.label === locationDraft ? ipDetails.address : locationDraft}
-            </p>}
-            <form onSubmit={event => { event.preventDefault(); if (!locating) saveLocation(); }}>
-              <label htmlFor="delivery-place" className="text-xs font-semibold">City and country (optional area first)</label>
-              <input id="delivery-place" disabled={locating} placeholder="Lahore, Pakistan" value={locationDraft} maxLength={100} onChange={e => { setIpDetails(null); setLocationDraft(e.target.value); }} className="w-full border rounded p-2 text-sm mb-3" />
-              <button type="submit" disabled={locating || !locationDraft.trim()} className="w-full bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded">Use this region</button>
-            </form>
-            <button type="button" disabled={locating} onClick={() => saveLocation(true)} className="mt-2 text-xs text-purple-800">Reset to Pakistan</button>
-            <p role="status" className="mt-1 text-xs text-gray-700">{feedback}</p>
+            </div>
+
+            {/* Purple Action Button */}
+            <button
+              type="button"
+              onClick={handlePreciseLocation}
+              disabled={locLoading}
+              className="w-full bg-[#8b5cf6] hover:bg-[#7c3aed] disabled:bg-purple-300 text-white font-semibold text-xs py-2 px-3 rounded transition"
+            >
+              {locLoading ? 'Detecting Location...' : 'Use Precise Location'}
+            </button>
           </div>
         )}
       </div>
 
-      {/* Search bar */}
+      {/* Search Bar */}
       <form
         onSubmit={handleSearchSubmit}
         className="order-3 md:order-none w-full md:flex-grow flex h-10 min-w-0"
@@ -376,6 +520,7 @@ const SIGNIN_ROLES = [
               >
                 All Categories
               </li>
+
               {CATEGORIES.map((category) => (
                 <li
                   key={category}
@@ -399,6 +544,7 @@ const SIGNIN_ROLES = [
                 >
                   Category
                 </span>
+
                 <BsChevronRight className="text-xs" />
 
                 {isSubMenuOpen && (
@@ -428,6 +574,7 @@ const SIGNIN_ROLES = [
           placeholder="Search Criticpick"
           aria-label="Search Criticpick"
         />
+
         <button
           type="submit"
           className="bg-purple-600 hover:bg-purple-700 text-white px-4 rounded-r transition shrink-0 cursor-pointer flex items-center justify-center"
@@ -439,6 +586,8 @@ const SIGNIN_ROLES = [
 
       {/* Language / Account / Logout / Cart */}
       <div className="order-2 md:order-none flex items-center gap-2 sm:gap-4 shrink-0 ml-auto md:ml-0">
+
+        {/* Language */}
         <div className="relative hidden lg:block">
           <button
             type="button"
@@ -447,8 +596,14 @@ const SIGNIN_ROLES = [
             aria-haspopup="true"
             aria-expanded={openDropdown === 'lang'}
           >
-            <span aria-hidden="true">{LANGUAGES.find(lang => lang.code === selectedLanguage)?.flag}</span>
+            <span aria-hidden="true">
+              {LANGUAGES.find(
+                (lang) => lang.code === selectedLanguage
+              )?.flag}
+            </span>
+
             {selectedLanguage}
+
             <BsChevronDown className="text-xs" />
           </button>
 
@@ -464,7 +619,8 @@ const SIGNIN_ROLES = [
                   }}
                   className="w-full text-left block px-4 py-1 hover:bg-purple-100 text-xs cursor-pointer"
                 >
-                  {lang.label}{lang.code !== 'EN' ? ' (unavailable)' : ''}
+                  {lang.label}
+                  {lang.code !== 'EN' ? ' (unavailable)' : ''}
                 </button>
               ))}
             </div>
@@ -481,11 +637,20 @@ const SIGNIN_ROLES = [
             aria-expanded={openDropdown === 'account'}
           >
             <span className="hidden sm:block text-xs text-gray-400">
-              {isAuthenticated ? `Hello, ${userName || 'User'}` : 'Hello, sign in'}
+              {isAuthenticated
+                ? `Hello, ${userName || 'User'}`
+                : 'Hello, sign in'}
             </span>
+
             <span className="text-xs sm:text-sm font-bold flex items-center gap-1 whitespace-nowrap">
-              <span className="hidden sm:inline">Account &amp; Lists</span>
-              <span className="sm:hidden">Account</span>
+              <span className="hidden sm:inline">
+                Account &amp; Lists
+              </span>
+
+              <span className="sm:hidden">
+                Account
+              </span>
+
               <BsChevronDown className="text-gray-400 text-xs" />
             </span>
           </button>
@@ -495,16 +660,21 @@ const SIGNIN_ROLES = [
             <div className="absolute top-full right-0 bg-white text-black p-4 w-60 max-w-[calc(100vw-1.5rem)] shadow-2xl z-[100] mt-1 border-t-4 border-purple-600 rounded-b">
               {isAuthenticated ? (
                 <div>
-                  <p className="font-bold text-sm mb-3 border-b pb-1 text-purple-900">Your Account</p>
+                  <p className="font-bold text-sm mb-3 border-b pb-1 text-purple-900">
+                    Your Account
+                  </p>
+
                   <div className="space-y-2">
                     <Link
                       href={accountHref}
                       onClick={closeAll}
                       className="flex items-center gap-2 text-xs text-gray-700 hover:text-purple-700 transition"
                     >
-                      <BsPerson className="text-sm" /> Profile &amp; Orders
+                      <BsPerson className="text-sm" />
+
+                      Profile &amp; Orders
                     </Link>
-                    
+
                     <button
                       type="button"
                       onClick={handleLogout}
@@ -512,13 +682,19 @@ const SIGNIN_ROLES = [
                       className="w-full text-left flex items-center gap-2 text-xs text-red-600 hover:text-red-800 transition font-semibold pt-2 border-t border-gray-100 cursor-pointer disabled:opacity-50"
                     >
                       <BsBoxArrowRight className="text-sm" />
-                      {isLoggingOut ? 'Logging out...' : 'Sign Out'}
+
+                      {isLoggingOut
+                        ? 'Logging out...'
+                        : 'Sign Out'}
                     </button>
                   </div>
                 </div>
               ) : (
                 <div>
-                  <p className="font-bold text-sm mb-3 border-b pb-1">Choose Role to Login</p>
+                  <p className="font-bold text-sm mb-3 border-b pb-1">
+                    Choose Role to Login
+                  </p>
+
                   <div className="space-y-2">
                     {SIGNIN_ROLES.map((role) => (
                       <Link
@@ -527,7 +703,9 @@ const SIGNIN_ROLES = [
                         onClick={closeAll}
                         className="flex items-center gap-2 text-xs text-gray-700 hover:text-purple-700 transition"
                       >
-                        <BsChevronRight className="text-[10px]" /> {role.label}
+                        <BsChevronRight className="text-[10px]" />
+
+                        {role.label}
                       </Link>
                     ))}
                   </div>
@@ -536,15 +714,18 @@ const SIGNIN_ROLES = [
             </div>
           )}
 
-          {/* Auto-Appearing Sign In Popup for Unauthenticated Users */}
+          {/* Automatic Sign-in Popup */}
           {showSignInPopup && !isAuthenticated && (
             <div className="absolute top-full right-0 bg-white text-black p-4 w-[240px] shadow-[0_4px_12px_rgba(0,0,0,0.15)] rounded-md z-[110] mt-2 border border-gray-200 transition-opacity duration-300">
               <div className="absolute -top-[9px] right-6 w-0 h-0 border-l-[9px] border-l-transparent border-r-[9px] border-r-transparent border-b-[9px] border-b-gray-200">
                 <div className="absolute -top-[8px] -left-[8px] w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[8px] border-b-white"></div>
               </div>
-              
-              <button 
-                onClick={(e) => { e.stopPropagation(); setShowSignInPopup(false); }}
+
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowSignInPopup(false);
+                }}
                 className="absolute top-1 right-2 text-gray-400 hover:text-black cursor-pointer p-1 rounded-sm focus:outline-none"
                 aria-label="Close popup"
               >
@@ -559,9 +740,11 @@ const SIGNIN_ROLES = [
                 >
                   Sign in
                 </Link>
+
                 <p className="text-[11px] mt-2 text-gray-700 font-medium">
                   New customer?{' '}
-                  <Link 
+
+                  <Link
                     href="/signup/customer"
                     onClick={() => setShowSignInPopup(false)}
                     className="text-blue-600 hover:text-orange-600 hover:underline"
@@ -574,7 +757,7 @@ const SIGNIN_ROLES = [
           )}
         </div>
 
-        {/* Standalone Nav Logout / Sign In Button */}
+        {/* Logout / Sign-in Button */}
         {isAuthenticated ? (
           <button
             type="button"
@@ -594,7 +777,7 @@ const SIGNIN_ROLES = [
           </Link>
         )}
 
-        {/* Cart Link with Hydrated Badge Count */}
+        {/* Cart Link */}
         <Link
           href="/cart"
           onClick={closeAll}
@@ -602,15 +785,25 @@ const SIGNIN_ROLES = [
         >
           <span className="relative">
             <BsCart className="text-xl" />
+
             {mounted && cartCount > 0 && (
               <span className="absolute -top-2 -right-2.5 bg-purple-600 text-white text-[10px] rounded-full h-4 min-w-[1rem] px-1 flex items-center justify-center font-bold">
                 {cartCount}
               </span>
             )}
           </span>
-          <span className="ml-2 font-bold uppercase tracking-tight hidden sm:inline">Cart</span>
+
+          <span className="ml-2 font-bold uppercase tracking-tight hidden sm:inline">
+            Cart
+          </span>
         </Link>
       </div>
-      {logoutError && <p role="alert" className="text-xs text-red-200">{logoutError}</p>}
+
+      {logoutError && (
+        <p role="alert" className="text-xs text-red-200">
+          {logoutError}
+        </p>
+      )}
     </nav>
   );
+}
