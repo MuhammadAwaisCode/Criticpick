@@ -80,6 +80,65 @@ BEGIN
  RETURN result;
 END $$;
 
+-- Writers lock the affected configuration/order before taking warehouse SHARE.
+-- Retirement takes only the warehouse UPDATE lock and performs fresh, nonlocking
+-- reads of dependencies. Reject snapshot isolation where those reads may be stale.
+CREATE FUNCTION cp_warehouse.guard_assignment() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE targets uuid[]; target uuid;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RAISE serialization_failure; END IF;
+ CASE TG_TABLE_NAME
+ WHEN 'cp_checkout_pricing_revisions' THEN
+  IF NOT NEW.enabled THEN RETURN NEW; END IF;
+  SELECT array_agg(DISTINCT warehouse_id ORDER BY warehouse_id) INTO targets
+  FROM public.cp_checkout_product_terms WHERE revision_id=NEW.id;
+ WHEN 'orders' THEN
+  IF NEW.cancelled_at IS NOT NULL OR NEW.fulfilled_at IS NOT NULL THEN RETURN NEW; END IF;
+  SELECT array_agg(DISTINCT warehouse_id ORDER BY warehouse_id) INTO targets
+  FROM public.order_logistics_requests WHERE order_id=NEW.id AND status='requested';
+ ELSE
+  IF TG_TABLE_NAME='cp_checkout_product_terms' THEN
+   PERFORM 1 FROM public.cp_checkout_pricing_revisions WHERE id=NEW.revision_id FOR SHARE;
+  ELSIF TG_TABLE_NAME='order_logistics_requests' THEN
+   IF TG_OP='UPDATE' AND NEW.warehouse_id=OLD.warehouse_id AND NEW.status='withdrawn' THEN RETURN NEW; END IF;
+  ELSIF TG_TABLE_NAME='shipments' THEN
+   IF TG_OP='UPDATE' AND NEW.warehouse_id=OLD.warehouse_id AND NEW.order_id=OLD.order_id
+    AND NEW.status IN ('delivered','returned','cancelled') THEN RETURN NEW; END IF;
+  ELSIF TG_TABLE_NAME='warehouse_courier_mappings' THEN
+   IF TG_OP='UPDATE' AND NEW.warehouse_id=OLD.warehouse_id AND NOT NEW.is_active AND NEW.registration_status<>'pending' THEN RETURN NEW; END IF;
+  END IF;
+  targets:=ARRAY[NEW.warehouse_id];
+ END CASE;
+ FOREACH target IN ARRAY coalesce(targets,'{}') LOOP
+  IF target IS NULL THEN CONTINUE; END IF;
+  PERFORM 1 FROM public.vendor_warehouses WHERE id=target AND is_active FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Warehouse unavailable' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION cp_warehouse.guard_assignment() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER warehouse_assignment AFTER INSERT OR UPDATE OF warehouse_id,order_id,status ON public.shipments FOR EACH ROW EXECUTE FUNCTION cp_warehouse.guard_assignment();
+CREATE TRIGGER warehouse_assignment AFTER INSERT OR UPDATE OF warehouse_id,order_id,status ON public.order_logistics_requests FOR EACH ROW EXECUTE FUNCTION cp_warehouse.guard_assignment();
+CREATE TRIGGER warehouse_assignment AFTER INSERT OR UPDATE OF warehouse_id,is_active,registration_status ON public.warehouse_courier_mappings FOR EACH ROW EXECUTE FUNCTION cp_warehouse.guard_assignment();
+CREATE TRIGGER warehouse_assignment AFTER INSERT OR UPDATE OF warehouse_id,revision_id,product_id ON public.cp_checkout_product_terms FOR EACH ROW EXECUTE FUNCTION cp_warehouse.guard_assignment();
+CREATE TRIGGER warehouse_revision AFTER UPDATE OF enabled ON public.cp_checkout_pricing_revisions FOR EACH ROW WHEN (NEW.enabled AND NOT OLD.enabled) EXECUTE FUNCTION cp_warehouse.guard_assignment();
+CREATE TRIGGER warehouse_reopen AFTER UPDATE OF cancelled_at,fulfilled_at ON public.orders FOR EACH ROW WHEN (OLD.cancelled_at IS NOT NULL OR OLD.fulfilled_at IS NOT NULL) EXECUTE FUNCTION cp_warehouse.guard_assignment();
+
+CREATE FUNCTION cp_warehouse.check_references(target uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RAISE serialization_failure; END IF;
+ PERFORM 1 FROM public.vendor_warehouses WHERE id=target AND vendor_id=criticpick_private.session_uid() FOR UPDATE;
+ IF NOT FOUND OR EXISTS(SELECT FROM public.shipments WHERE warehouse_id=target AND status NOT IN ('delivered','returned','cancelled'))
+ OR EXISTS(SELECT FROM public.order_logistics_requests r JOIN public.orders o ON o.id=r.order_id
+ WHERE r.warehouse_id=target AND r.status='requested' AND (r.request_kind<>'dispatch' OR (o.cancelled_at IS NULL AND o.fulfilled_at IS NULL)))
+ OR EXISTS(SELECT FROM public.cp_checkout_product_terms t JOIN public.cp_checkout_pricing_revisions v ON v.id=t.revision_id WHERE t.warehouse_id=target AND v.enabled)
+ OR EXISTS(SELECT FROM public.warehouse_courier_mappings WHERE warehouse_id=target AND (is_active OR registration_status='pending'))
+ THEN RAISE EXCEPTION 'Warehouse in use' USING ERRCODE='55006'; END IF;
+END $$;
+REVOKE ALL ON FUNCTION cp_warehouse.check_references(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION cp_warehouse.check_references(uuid) TO cp_warehouse_executor;
+
 CREATE FUNCTION public.cp_warehouse_change_v1(p_operation text,p_id uuid,p_revision integer,p_data jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=criticpick_private.session_uid(); pref cp_warehouse.preferences%ROWTYPE;
@@ -126,6 +185,9 @@ BEGIN
    INSERT INTO cp_warehouse.details VALUES(p_id,actor,n,cn,ph,markets)
    ON CONFLICT(warehouse_id) DO UPDATE SET display_name=excluded.display_name,contact_name=excluded.contact_name,contact_phone=excluded.contact_phone,requested_markets=excluded.requested_markets;
   WHEN 'activate','deactivate' THEN
+   IF p_operation='deactivate' THEN
+    PERFORM cp_warehouse.check_references(p_id);
+   END IF;
    UPDATE public.vendor_warehouses SET is_active=(p_operation='activate'),updated_at=now() WHERE id=p_id AND vendor_id=actor;
    IF p_operation='deactivate' AND pref.primary_id=p_id THEN pref.primary_id:=NULL; END IF;
   WHEN 'primary' THEN

@@ -8,6 +8,11 @@ async function scalar(sql,args=[]){return (await db.query(sql,args)).rows[0].r;}
 async function session(id,role='authenticated'){await db.exec('RESET ROLE');await db.query("SELECT set_config('test.actor',$1,false)",[id||'']);await db.exec('SET ROLE '+role);}
 const reserve=revision=>scalar("SELECT public.cp_tax_reserve_v1('GB',$1,$2,'application/pdf',1234) r",[revision,digest]);
 const submit=id=>scalar('SELECT public.cp_tax_submit_v1($1) r',[id]);
+
+const confirm=(id,sha=digest)=>scalar(
+ "SELECT public.cp_tax_confirm_scan_v1($1,$2,'application/pdf',1234) r",
+ [id,sha]
+);
 const decide=(id,state,reason=null)=>scalar('SELECT public.cp_tax_decide_v1($1,$2,$3,$4) r',[id,digest,state,reason]);
 const save=(number,revision)=>scalar("SELECT public.cp_save_tax_draft_v1('GB',$1,$2) r",[number,revision]);
 const upload=path=>db.query("INSERT INTO storage.objects VALUES('vendor-tax-evidence',$1)",[path]);
@@ -26,6 +31,14 @@ try{
  await session(vendor);await save('GB1',0);const first=await reserve(1);
  await assert.rejects(upload(first.path));await assert.rejects(submit(first.id));
  await session(null,'cp_tax_writer');await assert.rejects(upload('unreserved'));await upload(first.path);
+ await session(vendor);
+ await assert.rejects(submit(first.id));
+ await assert.rejects(confirm(first.id));
+
+ await session(null,'cp_tax_writer');
+ assert.equal(await confirm(first.id,'b'.repeat(64)),false);
+ assert.equal(await confirm(first.id),true);
+
  await session(vendor);assert.equal((await submit(first.id)).state,'submitted');assert.equal((await submit(first.id)).state,'submitted');
  assert.equal((await db.query('SELECT * FROM storage.objects')).rows.length,0);
  await assert.rejects(decide(first.id,'verified'));await session(other);await assert.rejects(submit(first.id));
@@ -34,6 +47,7 @@ try{
  assert.equal((await decide(first.id,'rejected','Provide current certificate')).state,'rejected');
  await session(vendor);await save('GB2',1);const second=await reserve(2);
  await session(null,'cp_tax_writer');await upload(second.path);
+ assert.equal(await confirm(second.id),true);
  await session(vendor);await submit(second.id);await session(admin);
  assert.equal((await decide(second.id,'verified')).state,'verified');
  await assert.rejects(decide(second.id,'rejected','Changed'));

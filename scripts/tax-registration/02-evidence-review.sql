@@ -11,13 +11,15 @@ INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 CREATE ROLE cp_tax_writer NOLOGIN NOINHERIT NOBYPASSRLS;
 GRANT cp_tax_writer TO authenticator;
 GRANT USAGE ON SCHEMA storage,public TO cp_tax_writer;
-GRANT INSERT ON storage.objects TO cp_tax_writer;
+GRANT SELECT,INSERT ON storage.objects TO cp_tax_writer;
 CREATE TABLE cp_market.tax_submissions(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),vendor_id uuid NOT NULL,jurisdiction text NOT NULL,revision integer NOT NULL,
  sha256 text NOT NULL CHECK(sha256 COLLATE "C" ~ '^[0-9a-f]{64}$'),mime text NOT NULL CHECK(mime IN ('application/pdf','image/png','image/jpeg')),
  bytes integer NOT NULL CHECK(bytes BETWEEN 1 AND 3145728),path text NOT NULL UNIQUE,state text NOT NULL CHECK(state IN ('reserved','submitted','verified','rejected')),
  scan_attempts integer NOT NULL DEFAULT 1,created_at timestamptz NOT NULL DEFAULT now(),submitted_at timestamptz,reviewer uuid,reviewed_at timestamptz,reason text,
  FOREIGN KEY(vendor_id,jurisdiction,revision) REFERENCES cp_market.tax_registration_drafts ON DELETE RESTRICT,
+ scanned_at timestamptz,
+ CHECK(state='reserved' OR scanned_at IS NOT NULL),
  UNIQUE(vendor_id,jurisdiction,revision)
 );
 ALTER TABLE cp_market.tax_submissions ENABLE ROW LEVEL SECURITY;
@@ -56,9 +58,22 @@ CREATE FUNCTION public.cp_tax_writer_path(p_path text) RETURNS boolean LANGUAGE 
 $$;
 REVOKE ALL ON FUNCTION public.cp_tax_writer_path(text) FROM PUBLIC,anon,authenticated,service_role,authenticator;
 GRANT EXECUTE ON FUNCTION public.cp_tax_writer_path(text) TO cp_tax_writer;
-CREATE POLICY tax_writer_bound ON storage.objects AS RESTRICTIVE FOR ALL TO cp_tax_writer USING(false)
+CREATE POLICY tax_writer_bound ON storage.objects AS RESTRICTIVE FOR ALL TO cp_tax_writer
+ USING(bucket_id='vendor-tax-evidence' AND public.cp_tax_writer_path(name))
  WITH CHECK(bucket_id='vendor-tax-evidence' AND public.cp_tax_writer_path(name));
 CREATE POLICY tax_writer_insert ON storage.objects FOR INSERT TO cp_tax_writer WITH CHECK(bucket_id='vendor-tax-evidence');
+CREATE POLICY tax_writer_read ON storage.objects
+ FOR SELECT TO cp_tax_writer
+ USING(bucket_id='vendor-tax-evidence' AND public.cp_tax_writer_path(name));
+
+CREATE POLICY tax_writer_no_update ON storage.objects
+ AS RESTRICTIVE FOR UPDATE TO cp_tax_writer
+ USING(false) WITH CHECK(false);
+
+CREATE POLICY tax_writer_no_delete ON storage.objects
+ AS RESTRICTIVE FOR DELETE TO cp_tax_writer
+ USING(false);
+
 CREATE POLICY tax_no_raw_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO authenticated,anon WITH CHECK(bucket_id<>'vendor-tax-evidence');
 CREATE POLICY tax_no_raw_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated,anon USING(bucket_id<>'vendor-tax-evidence') WITH CHECK(bucket_id<>'vendor-tax-evidence');
 CREATE POLICY tax_no_raw_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO authenticated,anon USING(bucket_id<>'vendor-tax-evidence');
@@ -76,6 +91,27 @@ CREATE FUNCTION cp_market.tax_object_exists(p_path text) RETURNS boolean LANGUAG
 $$;
 REVOKE ALL ON FUNCTION cp_market.tax_object_exists(text) FROM PUBLIC,authenticated,anon,service_role,authenticator;
 GRANT EXECUTE ON FUNCTION cp_market.tax_object_exists(text) TO criticpick_vendor_executor;
+CREATE FUNCTION public.cp_tax_confirm_scan_v1(
+ p_id uuid,p_sha text,p_mime text,p_bytes integer
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ UPDATE cp_market.tax_submissions r
+ SET scanned_at=coalesce(r.scanned_at,clock_timestamp())
+ WHERE r.id=p_id AND r.state='reserved'
+ AND r.created_at>now()-interval '1 day'
+ AND r.sha256=p_sha AND r.mime=p_mime
+ AND r.bytes=p_bytes
+ AND cp_market.tax_object_exists(r.path);
+ RETURN FOUND;
+END $$;
+
+REVOKE ALL ON FUNCTION public.cp_tax_confirm_scan_v1(uuid,text,text,integer)
+ FROM PUBLIC,anon,authenticated,authenticator,service_role,cp_tax_writer;
+
+GRANT EXECUTE ON FUNCTION public.cp_tax_confirm_scan_v1(uuid,text,text,integer)
+ TO cp_tax_writer;
+
 CREATE FUNCTION public.cp_tax_submit_v1(p_id uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=criticpick_private.session_uid(); r cp_market.tax_submissions;
 BEGIN
@@ -84,7 +120,7 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('cp_tax:'||actor::text||r.jurisdiction,0));
  SELECT * INTO STRICT r FROM cp_market.tax_submissions WHERE id=p_id AND vendor_id=actor FOR UPDATE;
  IF r.state='submitted' THEN RETURN to_jsonb(r); END IF;
- IF r.state<>'reserved' OR r.revision<>(SELECT max(revision) FROM cp_market.tax_registration_drafts WHERE vendor_id=actor AND jurisdiction=r.jurisdiction)
+ IF r.state<>'reserved' OR r.scanned_at IS NULL OR r.revision<>(SELECT max(revision) FROM cp_market.tax_registration_drafts WHERE vendor_id=actor AND jurisdiction=r.jurisdiction)
  OR NOT cp_market.tax_object_exists(r.path) THEN RAISE EXCEPTION 'Evidence unavailable or stale'; END IF;
  UPDATE cp_market.tax_submissions SET state='submitted',submitted_at=now() WHERE id=p_id RETURNING * INTO r;
  RETURN to_jsonb(r);

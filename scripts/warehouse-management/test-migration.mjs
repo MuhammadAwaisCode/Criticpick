@@ -29,6 +29,12 @@ try {
  for(const f of evidence.functions.filter(f=>/^(list_vendor_warehouses|register_vendor_warehouse)\(/.test(f.signature))) {
    await db.exec(f.definition+'; ALTER FUNCTION public.'+f.signature+' OWNER TO criticpick_logistics_executor;');
  }
+ await db.exec(`CREATE TABLE orders(id uuid PRIMARY KEY,cancelled_at timestamptz,fulfilled_at timestamptz);
+ CREATE TABLE cp_checkout_pricing_revisions(id uuid PRIMARY KEY,enabled boolean);
+ CREATE TABLE cp_checkout_product_terms(warehouse_id uuid,revision_id uuid,product_id uuid);
+ CREATE TABLE shipments(warehouse_id uuid,order_id uuid,status text DEFAULT 'pending');
+ CREATE TABLE order_logistics_requests(warehouse_id uuid,order_id uuid,status text,request_kind text);
+ CREATE TABLE warehouse_courier_mappings(warehouse_id uuid,is_active boolean,registration_status text);`);
  await db.exec(await readFile('scripts/warehouse-management/01-warehouse-management.sql','utf8'));
  await db.query('INSERT INTO public.vendors VALUES ($1),($2)',[owner,other]);
  await db.exec('SET ROLE authenticated');
@@ -63,6 +69,15 @@ try {
  const dispatch=(await db.query('SELECT * FROM public.vendor_warehouses')).rows[0];
  assert.equal(dispatch.contact_name,'Owner'); assert.equal(dispatch.warehouse_name,'Depot'); assert.equal(dispatch.address_line_1,'Old Road');
  assert.equal((await db.query('SELECT count(*)::int AS n FROM cp_warehouse.events')).rows[0].n,5);
+ await db.query('INSERT INTO public.shipments VALUES($1)',[warehouse]);
+ await actor(owner);await db.exec('SET ROLE authenticated');await assert.rejects(change('deactivate',5),{code:'55006'});
+ await db.exec("RESET ROLE; UPDATE shipments SET status='delivered'; SET ROLE authenticated");
+ await change('deactivate',5);
+ await db.exec('RESET ROLE');
+ for(const table of ['shipments','order_logistics_requests','warehouse_courier_mappings','cp_checkout_product_terms']){
+  await assert.rejects(db.query('INSERT INTO '+table+'(warehouse_id) VALUES($1)',[warehouse]),{code:'23514'});
+ }
+ await assert.rejects(db.exec("UPDATE shipments SET status='pending'"),{code:'23514'});
  console.log('Embedded PostgreSQL warehouse migration, privileges, RLS, receipts, idempotency, revision conflicts, market requests and dispatch immutability passed.');
 } finally { await db.close(); }
 

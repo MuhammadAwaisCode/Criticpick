@@ -1,23 +1,283 @@
-import Link from 'next/link';
-import {notFound} from 'next/navigation';
-import {publicCatalogueClient} from '@/lib/public-catalogue-client';
-import {normalizePublicProduct,isPublicUuid} from '@/lib/public-catalogue-data';
 
-export const dynamic='force-dynamic';
-export default async function VendorStore({params,searchParams}){
- const slug=params.slug,after=searchParams.after??null;
- if(typeof slug!=='string'||slug.length>100||!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)||(after!==null&&!isPublicUuid(after)))notFound();
- const {data,error}=await publicCatalogueClient().rpc('cp_public_vendor_store_v1',{p_slug:slug,p_after:after});
- if(error)throw Error('The store could not be loaded.');
- if(!data)notFound();
- if(data.slug!==slug||typeof data.name!=='string'||!data.name.trim()||!Array.isArray(data.products)||data.products.length>25)throw Error('Store response unavailable.');
- const rows=data.products.map(normalizePublicProduct);
- if(rows.some((row,i)=>!row||(i>0&&row.id<=rows[i-1].id)||(after&&row.id<=after)))throw Error('Store catalogue unavailable.');
- return <section className="max-w-7xl mx-auto w-full px-5 py-8 space-y-6">
- <h1 className="text-3xl font-bold">{data.name}</h1>
- <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">{rows.slice(0,24).map(p=><Link key={p.id} href={'/products/'+p.id} className="rounded-xl border bg-white p-4">
- <img className="w-full h-48 object-contain" src={p.image} alt=""/><h2 className="mt-3 font-semibold">{p.name}</h2>
- <p>{new Intl.NumberFormat('en-PK',{style:'currency',currency:'PKR'}).format(p.price)}</p><p className="text-sm">{p.inStock?'In stock':'Out of stock'}</p></Link>)}</div>
- {rows.length===0&&<p>No further products.</p>}{rows.length===25&&<Link className="underline" href={'/store/'+slug+'?after='+rows[23].id}>Next page</Link>}
- </section>;
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { publicCatalogueClient } from '@/lib/public-catalogue-client';
+import {
+  normalizePublicProduct,
+  isPublicUuid
+} from '@/lib/public-catalogue-data';
+
+export const dynamic = 'force-dynamic';
+
+const validSlug = slug =>
+  typeof slug === 'string' &&
+  slug.length <= 100 &&
+  /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug);
+
+async function brandingAsset(db, slug, kind) {
+  const { data, error } = await db.rpc(
+    'cp_public_store_asset',
+    { p_slug: slug, p_kind: kind }
+  );
+
+  if (error) throw Error('Store branding unavailable.');
+  if (!data) return null;
+
+  if (!/^[0-9a-f]{64}$/.test(data.sha256 || ''))
+    throw Error('Invalid branding reference.');
+
+  return `/api/catalogue/store-image?slug=${slug}&kind=${kind}&v=${data.sha256}`;
+}
+
+export async function generateMetadata({ params }) {
+  if (!validSlug(params.slug)) return {};
+
+  const favicon = await brandingAsset(
+    publicCatalogueClient(),
+    params.slug,
+    'favicon'
+  );
+
+  return favicon
+    ? {
+        icons: {
+          icon: [{ url: favicon, type: 'image/webp' }]
+        }
+      }
+    : {};
+}
+
+export default async function VendorStore({
+  params,
+  searchParams
+}) {
+  const slug = params.slug;
+  const after = searchParams.after ?? null;
+
+  if (
+    !validSlug(slug) ||
+    (after !== null && !isPublicUuid(after))
+  ) notFound();
+
+  const db = publicCatalogueClient();
+
+  const { data, error } = await db.rpc(
+    'cp_public_vendor_store_v1',
+    { p_slug: slug, p_after: after }
+  );
+
+  if (error) throw Error('The store could not be loaded.');
+  if (!data) notFound();
+
+  if (
+    data.slug !== slug ||
+    typeof data.name !== 'string' ||
+    !data.name.trim() ||
+    !Array.isArray(data.products) ||
+    data.products.length > 25
+  ) throw Error('Invalid store response.');
+
+  const [appearance, logo, banner] = await Promise.all([
+    db.rpc('cp_store_appearance_v1', { p_slug: slug }),
+    brandingAsset(db, slug, 'logo'),
+    brandingAsset(db, slug, 'banner')
+  ]);
+
+  if (appearance.error)
+    throw Error('Store appearance unavailable.');
+
+  const profile = appearance.data || {};
+  const name = profile.display_name || data.name;
+
+  const color = value =>
+    /^#[0-9a-f]{6}$/i.test(value)
+      ? value
+      : undefined;
+
+  const theme =
+    profile.storeTheme === 'Dark'
+      ? 'bg-slate-950 text-white'
+      : profile.storeTheme === 'System'
+      ? 'bg-white text-slate-900 dark:bg-slate-950 dark:text-white'
+      : 'bg-white text-slate-900';
+
+  const styles = {
+    Compact: 'p-2 border',
+    Minimal: 'py-2',
+    Bordered: 'border-2 rounded-xl p-4',
+    Standard: 'rounded-xl border p-4'
+  };
+
+  const card = Object.hasOwn(styles, profile.cardStyle)
+    ? styles[profile.cardStyle]
+    : styles.Standard;
+
+  const rows = data.products.map(normalizePublicProduct);
+
+  if (
+    rows.some((row, i) =>
+      !row ||
+      (i > 0 && row.id <= rows[i - 1].id) ||
+      (after && row.id <= after)
+    )
+  ) throw Error('Store catalogue unavailable.');
+
+  const support = Object.values(profile.support || {})
+    .filter(value =>
+      typeof value === 'string' && value.trim()
+    );
+
+  return (
+    <section
+      className={`${theme} max-w-7xl mx-auto w-full min-h-[60vh]`}
+    >
+      <header
+        className="border-t-4"
+        style={{ borderColor: color(profile.primaryColor) }}
+      >
+        {banner && (
+          <img
+            src={banner}
+            alt={`${name} store banner`}
+            className="w-full aspect-[4/1] object-cover"
+          />
+        )}
+
+        <div className="flex flex-wrap items-center gap-5 px-6 py-6">
+          {logo && (
+            <img
+              src={logo}
+              alt={`${name} logo`}
+              className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl border bg-white object-contain"
+            />
+          )}
+
+          <div className="flex-1">
+            <h1 className="text-3xl font-bold">
+              {name}
+            </h1>
+
+            {profile.tagline && (
+              <p className="mt-2 opacity-80">
+                {profile.tagline}
+              </p>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="px-6 pb-10 space-y-8">
+
+        {(profile.biography || profile.description) && (
+          <section className="rounded-xl border p-5 space-y-3">
+            <h2 className="text-xl font-semibold">
+              About our store
+            </h2>
+
+            <p className="whitespace-pre-line">
+              {profile.biography}
+            </p>
+
+            <p className="whitespace-pre-line">
+              {profile.description}
+            </p>
+          </section>
+        )}
+
+        {support.length > 0 && (
+          <section className="rounded-xl border p-5">
+            <h2 className="text-xl font-semibold mb-3">
+              Customer support
+            </h2>
+
+            <address className="not-italic whitespace-pre-line">
+              {support.join('\n')}
+            </address>
+          </section>
+        )}
+
+        <section className="space-y-5">
+          <h2
+            className="text-2xl font-bold border-b-2 pb-3"
+            style={{
+              borderColor: color(profile.primaryColor)
+            }}
+          >
+            Our Products
+          </h2>
+
+          {rows.length === 0 ? (
+            <div className="rounded-xl border py-16 text-center">
+              <h3 className="text-lg font-semibold">
+                {after
+                  ? 'No further products'
+                  : 'No products available yet'}
+              </h3>
+
+              {!after && (
+                <p className="mt-2 opacity-70">
+                  Please check back later.
+                </p>
+              )}
+
+              {after && (
+                <Link
+                  className="inline-block mt-4 underline"
+                  href={`/store/${slug}`}
+                >
+                  Back to store
+                </Link>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {rows.slice(0, 24).map(product => (
+                <Link
+                  key={product.id}
+                  href={`/products/${product.id}`}
+                  className={card}
+                  style={{
+                    borderColor: color(profile.accentColor)
+                  }}
+                >
+                  <img
+                    className="w-full h-48 object-contain"
+                    src={product.image}
+                    alt={product.name}
+                    loading="lazy"
+                  />
+
+                  <h3 className="mt-3 font-semibold">
+                    {product.name}
+                  </h3>
+
+                  <p className="mt-2 font-medium">
+                    {new Intl.NumberFormat('en-PK', {
+                      style: 'currency',
+                      currency: 'PKR'
+                    }).format(product.price)}
+                  </p>
+
+                  <p className="text-sm opacity-70">
+                    {product.inStock
+                      ? 'In stock'
+                      : 'Out of stock'}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )}
+
+          {rows.length === 25 && (
+            <Link
+              className="underline"
+              href={`/store/${slug}?after=${rows[23].id}`}
+            >
+              Next page
+            </Link>
+          )}
+        </section>
+      </div>
+    </section>
+  );
 }

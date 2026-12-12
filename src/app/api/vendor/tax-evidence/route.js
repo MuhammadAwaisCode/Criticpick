@@ -1,10 +1,8 @@
 import {createHash} from 'node:crypto';
-import {isAbsolute,basename} from 'node:path';
-import {createClient as storageClient} from '@supabase/supabase-js';
+import {getTaxWriter} from '@/lib/tax-evidence-writer.mjs';
 import {createClient} from '@/lib/supabase/server';
 import {getAccount,getVendorStatus} from '@/lib/permissions';
 import {readImageBody} from '@/lib/product-image-processing';
-import {scan} from '@/lib/document-antivirus.mjs';
 import {publicId} from '@/lib/regional-catalogue.mjs';
 
 export const runtime='nodejs';
@@ -20,9 +18,11 @@ export async function POST(request){
   if(!account||await getVendorStatus(db,account)!=='active')return fail(403,'Approved vendor required.');
   const mime=request.headers.get('content-type'),url=new URL(request.url),country=url.searchParams.get('country'),revision=Number(url.searchParams.get('revision'));
   if(!Object.hasOwn(signatures,mime)||!Number.isSafeInteger(revision)||revision<1||!country||!/^[A-Z]{2}$/.test(country))return fail(400,'Invalid registration or document type.');
-  const executable=process.env.TAX_CLAMSCAN_PATH,token=process.env.TAX_EVIDENCE_WRITER_JWT;
-  if(!executable||!isAbsolute(executable)||!/^clamscan(?:\.exe)?$/i.test(basename(executable))||!token||
-    JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString()).role!=='cp_tax_writer')return fail(503,'Tax evidence processing is unavailable.');
+  const remote=process.env.TAX_SCAN_URL;
+  const scannerToken=process.env.TAX_SCAN_TOKEN;
+
+  if(!remote || !scannerToken || new URL(remote).protocol!=='https:')
+   return fail(503,'Document scanner unavailable.');
   if(scans>=2)return fail(429,'Document scanner busy. Retry shortly.');
   let bytes;
   try{bytes=await readImageBody(request);}catch{return fail(400,'Choose a nonempty file of at most 3 MiB.');}
@@ -35,11 +35,59 @@ export async function POST(request){
    if(error||!publicId(r?.id)||r.vendor_id!==account.id||r.revision!==revision||r.jurisdiction!==country||r.sha256!==sha||
     r.path!==account.id+'/'+r.id+'/'+sha||r.mime!==mime||r.bytes!==bytes.length||!['reserved','submitted'].includes(r.state))return fail(409,'Registration or document changed. Refresh before retrying.');
    if(r.state==='reserved'){
-    if(await scan(executable,bytes)!=='clean')return fail(422,'Document did not pass its security check.');
-    const writer=storageClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,{accessToken:async()=>token});
-    const upload=await writer.storage.from('vendor-tax-evidence').upload(r.path,bytes,{contentType:mime,upsert:false});
-    if(!upload.error&&upload.data?.path!==r.path)return fail(503,'Evidence upload was not confirmed.');
-    // A previous upload can exist following a lost response. The RPC checks its immutable reserved path.
+    const response=await fetch(remote,{
+     method:'POST',
+     redirect:'error',
+     cache:'no-store',
+     signal:AbortSignal.timeout(20000),
+     headers:{
+      Authorization:'Bearer '+scannerToken,
+      'Content-Type':mime
+     },
+     body:bytes
+    });
+
+    const report=await response.json();
+
+    if(!response.ok || report?.sha256!==sha ||
+       report.verdict!=='clean' || report.valid!==true ||
+       report.mime!==mime)
+     return fail(422,'Document did not pass its security check.');
+
+    const writer=await getTaxWriter();
+    const bucket=writer.storage.from('vendor-tax-evidence');
+
+    const upload=await bucket.upload(r.path,bytes,{
+     contentType:mime,
+     upsert:false
+    });
+
+    if(!upload.error && upload.data?.path!==r.path)
+     return fail(503,'Upload was not confirmed.');
+
+    const stored=await bucket.download(r.path);
+
+    if(stored.error || !stored.data ||
+       stored.data.size!==bytes.length)
+     return fail(503,'Stored evidence could not be verified.');
+
+    const storedBytes=Buffer.from(await stored.data.arrayBuffer());
+    const storedHash=createHash('sha256').update(storedBytes).digest('hex');
+
+    storedBytes.fill(0);
+
+    if(storedHash!==sha)
+     return fail(503,'Stored document integrity check failed.');
+
+    const receipt=await writer.rpc('cp_tax_confirm_scan_v1',{
+     p_id:r.id,
+     p_sha:sha,
+     p_mime:mime,
+     p_bytes:bytes.length
+    });
+
+    if(receipt.error || receipt.data!==true)
+     return fail(503,'Trusted scan confirmation failed.');
    }
    const confirmed=await db.rpc('cp_tax_submit_v1',{p_id:r.id});
    const saved=confirmed.data;

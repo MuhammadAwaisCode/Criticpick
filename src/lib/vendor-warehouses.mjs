@@ -43,6 +43,7 @@ export async function changeWarehouse(client,owner,operation,id,revision,values=
   const {data:session,error:authError}=await client.auth.getUser();
   if(authError || !owner || session?.user?.id!==owner) throw new Error('Vendor session changed. Reload the page.');
   const {data,error}=await client.rpc('cp_warehouse_change_v1',{p_operation:operation,p_id:id,p_revision:revision,p_data:values});
+  if(error?.code==='55006')throw new Error('This location has shipment, dispatch, checkout or courier references. Register a replacement and contact support.');
   if(error) throw new Error(error.code==='40001'?'Warehouse details changed. Refresh before retrying.':'Warehouse change was not confirmed.');
   const row=warehousePage([data?.warehouse],owner)[0];
   if(data.vendor_id!==owner || row.id!==id || data.operation!==operation ||

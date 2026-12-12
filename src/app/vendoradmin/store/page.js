@@ -54,7 +54,7 @@ export default function StoreSettingsPage() {
   const [settings, setSettings] = useState({
     // Store Branding
     storeName: '',
-    slug: '',
+    slug: '', biography:'', publishSupport:false,
     tagline: '',
     description: '',
     logoUrl: '',
@@ -82,7 +82,7 @@ export default function StoreSettingsPage() {
 
   function applyStore(record) {
     setRevision(record.revision);
-    setSettings(prev => ({...prev, storeName:record.display_name, tagline:record.tagline, description:record.description, supportEmail:record.support_email, supportPhone:record.support_phone,...record.preferences}));
+    setSettings(prev => ({...prev, slug:record.slug,biography:record.biography,publishSupport:record.publishSupport,storeName:record.display_name, tagline:record.tagline, description:record.description, supportEmail:record.support_email, supportPhone:record.support_phone,...record.preferences}));
   }
   useEffect(() => {
     if (!vendorData?.id) return;
@@ -162,8 +162,8 @@ export default function StoreSettingsPage() {
     setIsSaving(true);
     try {
       const {primaryColor,accentColor,storeTheme,cardStyle,defaultLanguage,timezone,whatsappNumber,businessHours,physicalAddress}=settings;
-      const result = await saveExtendedStoreSettings({revision, display_name:settings.storeName, tagline:settings.tagline, description:settings.description, support_email:settings.supportEmail, support_phone:settings.supportPhone, preferences:{primaryColor,accentColor,storeTheme,cardStyle,defaultLanguage,timezone,whatsappNumber,businessHours,physicalAddress}});
-      if (!result?.success) { setRevision(null); setStoreError(result?.error || 'Save not confirmed. Reload before retrying.'); notify(result?.error || 'Save not confirmed.', 'error'); }
+      const result = await saveExtendedStoreSettings({revision, slug:settings.slug,biography:settings.biography,publishSupport:settings.publishSupport, display_name:settings.storeName, tagline:settings.tagline, description:settings.description, support_email:settings.supportEmail, support_phone:settings.supportPhone, preferences:{primaryColor,accentColor,storeTheme,cardStyle,defaultLanguage,timezone,whatsappNumber,businessHours,physicalAddress}});
+      if (!result?.success) { if(result?.error?.includes("Reload"))setStoreError(result.error); notify(result?.error || 'Save not confirmed.', 'error'); }
       else { applyStore(result.settings); notify('Store settings saved.'); }
     } catch { setRevision(null); setStoreError('Save not confirmed. Reload before retrying.'); notify('Save not confirmed.', 'error'); }
     finally { saving.current = false; setIsSaving(false); }
@@ -194,15 +194,13 @@ export default function StoreSettingsPage() {
         </div>
       )}
 
-      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Appearance, language, timezone and support details are saved together with store text. Images save separately on upload. Market requests and primary market changes save separately. Primary warehouse changes save separately. Tax documents are submitted separately for administrator review.</p>
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Store Settings & Branding</h1>
           <p className="text-sm text-slate-500">Manage your store identity, business address, and multi-currency options.</p>
         </div>
         <button
-          type="button"
-          onClick={handleSubmit}
+          type="submit" form="store-settings"
           disabled={isSaving}
           className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-2.5 rounded-xl text-sm flex items-center gap-2 shadow-lg shadow-blue-600/20 transition-all disabled:opacity-50"
         >
@@ -211,7 +209,7 @@ export default function StoreSettingsPage() {
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-8">
+      <form id="store-settings" onSubmit={handleSubmit} className="space-y-8">
         
         {/* 1. Store Branding */}
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
@@ -299,7 +297,7 @@ export default function StoreSettingsPage() {
                 <input
                   type="text"
                   value={settings.slug}
-                  disabled
+                  required maxLength={100} disabled={isSaving}
                   onChange={(e) => handleChange('slug', e.target.value)}
                   placeholder="criticpick-official"
                   className="w-full px-3 py-2 outline-none"
@@ -320,6 +318,10 @@ export default function StoreSettingsPage() {
             />
           </div>
 
+          <label className="block text-xs font-bold text-slate-700">Public biography
+            <input className="block w-full border rounded-xl p-3 mt-1" maxLength={500} disabled={isSaving} value={settings.biography} onChange={e=>handleChange('biography',e.target.value)}/>
+          </label>
+          <label className="block text-sm"><input type="checkbox" disabled={isSaving} checked={settings.publishSupport} onChange={e=>handleChange('publishSupport',e.target.checked)}/> Publish support email, phone, WhatsApp, hours and physical address on the store page</label>
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">Store Biography / Description</label>
             <textarea

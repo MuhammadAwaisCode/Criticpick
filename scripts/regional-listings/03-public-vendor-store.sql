@@ -17,7 +17,7 @@ BEGIN
  'PKR'::text AS currency,pub.doc->'in_stock' AS in_stock,pub.doc->'image_ids' AS image_ids
  FROM public.products p CROSS JOIN LATERAL (SELECT cp_market.public_product(p.id) doc OFFSET 0) pub
  WHERE p.vendor_id=seller AND (p_after IS NULL OR p.id>p_after) AND pub.doc IS NOT NULL ORDER BY p.id LIMIT 25) q;
- IF jsonb_array_length(page)=0 AND (p_after IS NULL OR NOT EXISTS(SELECT FROM public.products p WHERE p.vendor_id=seller AND cp_market.public_product(p.id) IS NOT NULL)) THEN RETURN NULL; END IF;
+
  RETURN jsonb_build_object('slug',p_slug,'name',display_name,'products',page);
 END $$;
 GRANT CREATE ON SCHEMA public TO cp_listing_reader;
