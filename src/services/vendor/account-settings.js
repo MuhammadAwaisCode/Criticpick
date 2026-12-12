@@ -38,7 +38,21 @@ export async function changePassword(db, actor, current, password, confirmation)
   if (assurance.error || !['aal1','aal2'].includes(assurance.data?.currentLevel) ||
       !['aal1','aal2'].includes(assurance.data?.nextLevel) ||
       assurance.data.nextLevel === 'aal2' && assurance.data.currentLevel !== 'aal2') return {success:false,error:'Verify your session and MFA before changing your password.'};
-  const result = await db.auth.updateUser({ current_password:current, password });
+  const result = await db.auth.updateUser({
+  current_password: current,
+  password
+});
+
+if (result.error) {
+  console.warn('VENDOR_PASSWORD_UPDATE_FAILED', {
+    code: /^[a-z0-9_]{1,80}$/.test(result.error.code || '')
+      ? result.error.code
+      : 'unknown',
+    status: Number(result.error.status) || null
+  });
+} else if (result.data?.user?.id !== actor) {
+  console.warn('VENDOR_PASSWORD_RECEIPT_MISMATCH');
+}
   return !result.error && result.data?.user?.id === actor ? {success:true} :
     {success:false,error:'Password change was not confirmed. Check your current password and session.'};
 }
