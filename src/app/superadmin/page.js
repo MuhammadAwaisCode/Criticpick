@@ -160,6 +160,7 @@ export default function SuperAdminDashboard() {
               <Link href="/superadmin/market-requests" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Market requests</Link>
               <Link href="/superadmin/affiliate-applications" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Affiliate applications</Link>
               <Link href="/superadmin/catalogue" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Vendor &amp; catalogue management</Link>
+              <Link href="/superadmin/store-policies" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Store Policy Reviews</Link>
             </nav>
           </aside>
         </>

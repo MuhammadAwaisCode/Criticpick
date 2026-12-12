@@ -1,5 +1,6 @@
 
 import Link from 'next/link';
+import { vendorSection } from '@/services/vendor/account-settings';
 import { notFound } from 'next/navigation';
 import { publicCatalogueClient } from '@/lib/public-catalogue-client';
 import {
@@ -29,22 +30,144 @@ async function brandingAsset(db, slug, kind) {
   return `/api/catalogue/store-image?slug=${slug}&kind=${kind}&v=${data.sha256}`;
 }
 
-export async function generateMetadata({ params }) {
-  if (!validSlug(params.slug)) return {};
 
-  const favicon = await brandingAsset(
-    publicCatalogueClient(),
-    params.slug,
-    'favicon'
+const SITE_ORIGIN = 'https://shop.criticpick.pk';
+
+const SEO_DEFAULTS = {
+  metaTitle: '',
+  metaDescription: '',
+  metaKeywords: '',
+  facebookUrl: '',
+  instagramUrl: '',
+  tiktokUrl: '',
+  youtubeUrl: '',
+  twitterUrl: ''
+};
+
+const SOCIAL_LABELS = {
+  instagramUrl: 'Instagram',
+  facebookUrl: 'Facebook',
+  tiktokUrl: 'TikTok',
+  youtubeUrl: 'YouTube',
+  twitterUrl: 'X / Twitter'
+};
+
+async function readPublicSeo(db, slug) {
+  const { data, error } = await db.rpc(
+    'cp_public_store_seo_v1',
+    { p_slug: slug }
   );
 
-  return favicon
-    ? {
-        icons: {
-          icon: [{ url: favicon, type: 'image/webp' }]
-        }
+  if (error) {
+    console.warn('PUBLIC_STORE_SEO_UNAVAILABLE');
+    return null;
+  }
+
+  if (!data || typeof data !== 'object' || Array.isArray(data))
+    return null;
+
+  const fields = { ...SEO_DEFAULTS };
+
+  for (const key of Object.keys(fields)) {
+    if (!Object.hasOwn(data, key)) continue;
+
+    try {
+      fields[key] = vendorSection('seo', {
+        ...SEO_DEFAULTS,
+        [key]: data[key]
+      })[key];
+    } catch {
+      // Invalid legacy fields are never published.
+    }
+  }
+
+  return fields;
+}
+
+export async function generateMetadata({ params, searchParams }) {
+  const slug = params.slug;
+  const after = searchParams?.after ?? null;
+
+  if (!validSlug(slug) || (after !== null && !isPublicUuid(after)))
+    return { robots: { index: false, follow: false } };
+
+  const db = publicCatalogueClient();
+  const seo = await readPublicSeo(db, slug);
+
+  if (!seo)
+    return { robots: { index: false, follow: true } };
+
+  const [appearance, favicon, banner, logo] = await Promise.all([
+    db.rpc('cp_store_appearance_v1', { p_slug: slug }),
+    brandingAsset(db, slug, 'favicon'),
+    brandingAsset(db, slug, 'banner'),
+    brandingAsset(db, slug, 'logo')
+  ]);
+
+  if (appearance.error)
+    throw Error('Store metadata unavailable.');
+
+  const profile = appearance.data || {};
+  const name = profile.display_name || slug;
+
+  const title = seo.metaTitle || name + ' | Criticpick';
+
+  const description = seo.metaDescription ||
+    String(profile.description || profile.tagline ||
+      'Visit ' + name + ' on Criticpick.').slice(0, 160);
+
+  const canonical = new URL(
+    '/store/' + slug,
+    SITE_ORIGIN
+  );
+
+  if (after) canonical.searchParams.set('after', after);
+
+  const image = banner || logo;
+  const imageUrl = image
+    ? new URL(image, SITE_ORIGIN).href
+    : null;
+
+  return {
+    title: { absolute: title },
+    description,
+    keywords: seo.metaKeywords
+      .split(',')
+      .map(value => value.trim())
+      .filter(Boolean),
+
+    alternates: {
+      canonical: canonical.href
+    },
+
+    openGraph: {
+      type: 'website',
+      title,
+      description,
+      url: canonical.href,
+      siteName: 'Criticpick',
+      images: imageUrl ? [{
+        url: imageUrl,
+        alt: name
+      }] : []
+    },
+
+    twitter: {
+      card: imageUrl ? 'summary_large_image' : 'summary',
+      title,
+      description,
+      images: imageUrl ? [imageUrl] : []
+    },
+
+    ...(favicon ? {
+      icons: {
+        icon: [{
+          url: favicon,
+          type: 'image/webp'
+        }]
       }
-    : {};
+    } : {})
+  };
 }
 
 export default async function VendorStore({
@@ -77,10 +200,11 @@ export default async function VendorStore({
     data.products.length > 25
   ) throw Error('Invalid store response.');
 
-  const [appearance, logo, banner] = await Promise.all([
+  const [appearance, logo, banner, seo] = await Promise.all([
     db.rpc('cp_store_appearance_v1', { p_slug: slug }),
     brandingAsset(db, slug, 'logo'),
-    brandingAsset(db, slug, 'banner')
+    brandingAsset(db, slug, 'banner'),
+    readPublicSeo(db, slug)
   ]);
 
   if (appearance.error)
@@ -88,6 +212,28 @@ export default async function VendorStore({
 
   const profile = appearance.data || {};
   const name = profile.display_name || data.name;
+
+  let approvedPolicies = null;
+
+  const policyResult = await db.rpc(
+    'cp_public_store_policies_v1',
+    { p_slug: slug }
+  );
+
+  if (!policyResult.error && policyResult.data) {
+    try {
+      approvedPolicies = vendorSection('policies', policyResult.data);
+    } catch {
+      console.warn('PUBLIC_STORE_POLICIES_INVALID');
+    }
+  }
+
+  const socialLinks = Object.entries(SOCIAL_LABELS)
+    .filter(([key]) => seo?.[key])
+    .map(([key, label]) => ({
+      label,
+      url: seo[key]
+    }));
 
   const color = value =>
     /^#[0-9a-f]{6}$/i.test(value)
@@ -196,7 +342,56 @@ export default async function VendorStore({
           </section>
         )}
 
-        <section className="space-y-5">
+        {socialLinks.length > 0 && (
+          <section className="rounded-xl border p-5 space-y-3">
+            <h2 className="text-xl font-semibold">
+              Follow Our Store
+            </h2>
+
+            <div className="flex flex-wrap gap-3">
+              {socialLinks.map(link => (
+                <a
+                  key={link.label}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow ugc"
+                  className="rounded-lg border px-4 py-2 text-sm font-medium hover:underline"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="rounded-xl border p-5 space-y-4">
+    <h2 className="text-xl font-semibold">Store Policies</h2>
+
+    <p className="text-sm">
+      Eligible product returns follow Criticpick's mandatory seven-day
+      return policy. Marketplace policies and applicable customer rights
+      take precedence over supplemental vendor terms.
+    </p>
+
+    <Link href="/return-policy" className="underline text-sm">
+      Marketplace Return & Refund Policy
+    </Link>
+
+    {approvedPolicies && [
+      ['Additional Return Terms', 'returnPolicyDetails'],
+      ['Warranty & Product Support', 'warrantyDetails'],
+      ['Store Terms & Conditions', 'termsAndConditions']
+    ].map(([label, key]) => approvedPolicies[key] ? (
+      <div key={key} className="border-t pt-3">
+        <h3 className="font-semibold">{label}</h3>
+        <p className="text-sm whitespace-pre-wrap break-words">
+          {approvedPolicies[key]}
+        </p>
+      </div>
+    ) : null)}
+  </section>
+
+  <section className="space-y-5">
           <h2
             className="text-2xl font-bold border-b-2 pb-3"
             style={{

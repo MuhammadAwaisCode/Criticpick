@@ -50,6 +50,14 @@ function validSocialUrl(value, field) {
 export default function SeoSocialPage() {
   const { vendorData, loading: isLoadingVendor, error: vendorError } = useVendor();
 
+  const slug = vendorData?.slug;
+  const storeUrl =
+    typeof slug === 'string' &&
+    slug.length <= 100 &&
+    /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)
+      ? 'https://shop.criticpick.pk/store/' + slug
+      : null;
+
   const [toast, setToast] = useState(null);
   const seo = useVendorSection('seo',vendorData?.id);
   const [isSaving,setSaving] = useState(false);
@@ -104,6 +112,10 @@ export default function SeoSocialPage() {
       }
     });
 
+    if (seoInfo.metaKeywords.length > 500) {
+      newErrors.metaKeywords = 'Maximum 500 characters allowed.';
+    }
+
     if (seoInfo.metaTitle.length > 70) {
       newErrors.metaTitle = 'Meta title should ideally be under 70 characters.';
     }
@@ -149,11 +161,15 @@ export default function SeoSocialPage() {
         </div>
       )}
 
-      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">{seo.record?.error || 'Store metadata and social links. Search indexing is controlled by the search provider.'}</p>
+      {seo.record?.error && (
+    <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+      {seo.record.error}
+    </p>
+  )}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">SEO & Social Media</h1>
-          <p className="text-xs text-slate-500 mt-1">Optimize your store's search engine ranking and social channel visibility.</p>
+          <p className="text-xs text-slate-500 mt-1">Manage your public store metadata and social media profiles.</p>
         </div>
         <button
           form="seo-form"
@@ -176,9 +192,9 @@ export default function SeoSocialPage() {
           </div>
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1">
             <span className="text-[11px] text-slate-500 truncate block">
-              Store URL unavailable
+              {storeUrl || 'Configure your store URL in Store Settings.'}
             </span>
-            <h3 className="text-sm font-medium text-blue-700 hover:underline truncate cursor-pointer">
+            <h3 className="text-sm font-medium text-blue-700 truncate">
               {seoInfo.metaTitle || vendorData?.storeName || 'Store Meta Title Preview'}
             </h3>
             <p className="text-xs text-slate-600 line-clamp-2">
@@ -204,6 +220,7 @@ export default function SeoSocialPage() {
               </div>
               <input
                 type="text"
+                maxLength={70}
                 value={seoInfo.metaTitle}
                 onChange={(e) => handleChange('metaTitle', e.target.value)}
                 placeholder="e.g. Premium Electronics & Gadgets | MyStore Pakistan"
@@ -221,6 +238,7 @@ export default function SeoSocialPage() {
               </div>
               <textarea
                 rows={3}
+                maxLength={160}
                 value={seoInfo.metaDescription}
                 onChange={(e) => handleChange('metaDescription', e.target.value)}
                 placeholder="Describe your store offerings for search engine visitors..."
@@ -233,6 +251,7 @@ export default function SeoSocialPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Meta Keywords (Comma Separated)</label>
               <input
                 type="text"
+                maxLength={500}
                 value={seoInfo.metaKeywords}
                 onChange={(e) => handleChange('metaKeywords', e.target.value)}
                 placeholder="electronics, mobile accessories, fashion, online shopping"
@@ -304,6 +323,25 @@ export default function SeoSocialPage() {
                 className={`w-full px-3.5 py-2.5 border rounded-xl text-sm outline-none focus:ring-2 ${errors.youtubeUrl ? 'border-red-500' : 'border-slate-200 focus:ring-emerald-500/20 focus:border-emerald-600'}`}
               />
               {errors.youtubeUrl && <p className="text-[11px] text-red-500 mt-1">{errors.youtubeUrl}</p>}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                X / Twitter Profile URL
+              </label>
+              <input
+                type="url"
+                maxLength={500}
+                value={seoInfo.twitterUrl}
+                onChange={e => handleChange('twitterUrl', e.target.value)}
+                placeholder="https://x.com/yourhandle"
+                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
+              />
+              {errors.twitterUrl && (
+                <p className="text-xs text-red-500 mt-1">
+                  {errors.twitterUrl}
+                </p>
+              )}
             </div>
           </div>
         </div>
