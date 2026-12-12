@@ -22,9 +22,9 @@ export async function getAccount(supabase) {
     const account = { ...user, profile, roles, role: roles.includes(profile.role) ? profile.role : known.find(role => roles.includes(role)), adminAuthorized: false, adminMfaRequired: false };
     if (active(account) && isSuperAdmin(account)) {
       const result = await supabase.rpc('is_superadmin');
-      account.adminAuthorized = !result.error && result.data === true;
-      if (!account.adminAuthorized && !result.error && result.data === false) {
+      if (!result.error) {
         const assurance = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        account.adminAuthorized = result.data === true && !assurance.error && assurance.data?.currentLevel === 'aal2';
         account.adminMfaRequired = !assurance.error && assurance.data?.currentLevel === 'aal1';
       }
     }

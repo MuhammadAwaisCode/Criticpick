@@ -33,7 +33,16 @@ export function storeParams(input) {
   return result;
 }
 export function storeSnapshot(data, params = null) {
-  const normalized = storeParams(data);
+  if (Array.isArray(data)) {
+    if (data.length !== 1) throw Error('A single saved store record is required.');
+    [data] = data;
+  }
+  if (!data || typeof data !== 'object') throw Error('Store record unavailable.');
+  const record = {...data};
+  for (const key of ['tagline', 'description', 'support_email', 'support_phone']) {
+    if (record[key] === null) record[key] = '';
+  }
+  const normalized = storeParams(record);
   const result = {revision:data.revision};
   for (const key of Object.keys(fields)) {
     result[key] = normalized['p_'+key];

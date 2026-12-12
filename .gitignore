@@ -27,3 +27,24 @@ yarn-error.log*
 .env*.local
 .env
 .env.local
+# Next.js generated builds and backups
+/.next/
+/.next-*/
+/out/
+
+# Dependencies
+/node_modules/
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local logs
+*.log
+
+# Local source code exports and archives
+/CRITICPICK_VENDOR_AFFILIATE_CODE.txt
+/CRITICPICK_Regional_Ownership_Fix.zip

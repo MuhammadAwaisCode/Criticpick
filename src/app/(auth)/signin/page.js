@@ -3,6 +3,8 @@
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { getAccount, authorizedDestination, isActiveCustomer, hasRole } from '@/lib/permissions.js';
+import { verificationDestination } from '@/lib/email-verification';
 import { createClient } from '@/lib/supabase/client';
 import {
   User,
@@ -146,6 +148,18 @@ function SignInForm() {
       if (error) throw error;
 
       const user = data?.user;
+      if (activeRoleKey === 'vendor') {
+        const account = await getAccount(supabase);
+        const destination = data.session && user?.id && account?.id === user.id
+          ? await verificationDestination(supabase, account, 'vendor', { authorizedDestination, isActiveCustomer, hasRole })
+          : null;
+        if (!destination) {
+          await supabase.auth.signOut({ scope: 'local' });
+          throw new Error('Vendor access could not be confirmed.');
+        }
+        router.replace(destination);
+        return;
+      }
 
       // Fetch Updated Profile directly from Database
       const { data: profile, error: profileError } = await supabase

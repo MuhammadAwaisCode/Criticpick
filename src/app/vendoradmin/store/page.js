@@ -9,27 +9,18 @@ import {
   Save, 
   Upload, 
   Image as ImageIcon, 
-  Check, 
   Loader2,
   Clock,
   Phone,
   Mail,
   MapPin
 } from 'lucide-react';
-import { getStoreSettings, saveStoreSettings } from '@/actions/vendorOperationsActions';
+import { getExtendedStoreSettings, saveExtendedStoreSettings } from '@/actions/vendorStorePreferences';
 import { useVendor } from '@/context/VendorContext';
 
-const MARKET_OPTIONS = [
-  'Pakistan',
-  'United Kingdom',
-  'European Union',
-  'United States',
-  'UAE',
-  'Saudi Arabia',
-  'Australia',
-  'Canada',
-  'Russia',
-];
+import TaxDrafts from './TaxDrafts';
+import RegisteredWarehouses from './RegisteredWarehouses';
+import VendorMarketControls from './VendorMarketControls';
 
 export default function StoreSettingsPage() {
   const { vendorData, loading: isLoadingVendor, error: vendorError } = useVendor();
@@ -40,7 +31,12 @@ export default function StoreSettingsPage() {
   const [storeError, setStoreError] = useState(null);
   const [storeLoading, setStoreLoading] = useState(true);
   const [reload, setReload] = useState(0);
-  const isUploading = { logo: false, banner: false, favicon: false };
+  const [isUploading, setIsUploading] = useState({});
+  const [assetError, setAssetError] = useState(null);
+  const [assetsReady, setAssetsReady] = useState(false);
+  const [assetReload, setAssetReload] = useState(0);
+  const uploading = useRef(new Set());
+  const assetSession = useRef(null);
   const saving = useRef(false);
   const toastTimer = useRef(null);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
@@ -72,32 +68,28 @@ export default function StoreSettingsPage() {
     cardStyle: 'Standard',
 
     // Multi-Country & Localization
-    primaryMarket: 'Pakistan',
-    primaryCurrency: 'USD ($)',
     defaultLanguage: 'English',
     timezone: 'Asia/Karachi',
-    warehouseOrigin: 'Pakistan',
     taxNumber: '',
-    availableMarkets: ['Pakistan', 'United Kingdom', 'European Union'],
 
     // Business Support Info
     supportEmail: '',
     supportPhone: '',
     whatsappNumber: '',
-    businessHours: 'Mon - Sat: 9:00 AM - 6:00 PM',
+    businessHours: '',
     physicalAddress: '',
   });
 
   function applyStore(record) {
     setRevision(record.revision);
-    setSettings(prev => ({...prev, storeName:record.display_name, tagline:record.tagline, description:record.description, supportEmail:record.support_email, supportPhone:record.support_phone}));
+    setSettings(prev => ({...prev, storeName:record.display_name, tagline:record.tagline, description:record.description, supportEmail:record.support_email, supportPhone:record.support_phone,...record.preferences}));
   }
   useEffect(() => {
     if (!vendorData?.id) return;
     let active = true;
     setStoreLoading(true); setRevision(null); setStoreError(null);
     setSettings(prev => ({...prev, slug:vendorData.slug || ''}));
-    getStoreSettings().then(result => {
+    getExtendedStoreSettings().then(result => {
       if (!active) return;
       if (!result.success) setStoreError(result.error);
       else applyStore(result.settings);
@@ -105,13 +97,63 @@ export default function StoreSettingsPage() {
     return () => { active = false; };
   }, [vendorData?.id, vendorData?.slug, reload]);
 
+  useEffect(() => {
+    if (!vendorData?.id) return;
+    const scope = {};
+    assetSession.current = scope;
+    uploading.current = new Set();
+    setIsUploading({});
+    setAssetsReady(false);
+    setAssetError(null);
+    setSettings(prev => ({ ...prev, logoUrl: '', coverBannerUrl: '', faviconUrl: '' }));
+    fetch('/api/vendor/store-assets', { cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw Error('Load failed');
+        const result = await response.json();
+        if (!result.assets || typeof result.assets !== 'object' || Array.isArray(result.assets)) throw Error('Invalid assets');
+        if (assetSession.current !== scope) return;
+        setSettings(prev => ({ ...prev, logoUrl: result.assets.logo || '', coverBannerUrl: result.assets.banner || '', faviconUrl: result.assets.favicon || '' }));
+        setAssetsReady(true);
+      })
+      .catch(() => { if (assetSession.current === scope) setAssetError('Store images could not be loaded.'); });
+    return () => { if (assetSession.current === scope) assetSession.current = null; };
+  }, [vendorData?.id, assetReload]);
+
   const handleChange = (field, value) => {
     setSettings((prev) => ({ ...prev, [field]: value }));
   };
 
-  const handleImageUpload = (e) => {
+  const handleImageUpload = async (e, kind) => {
+    const file = e.target.files?.[0];
     e.target.value = '';
-    notify('Image upload requires verified vendor asset storage.', 'error');
+    if (!file || !assetsReady || uploading.current.has(kind)) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size < 1 || file.size > 3145728) {
+      notify('Select a JPEG, PNG or WebP image up to 3 MB.', 'error');
+      return;
+    }
+    const scope = assetSession.current;
+    const busy = uploading.current;
+    busy.add(kind);
+    setIsUploading(prev => ({ ...prev, [kind]: true }));
+    try {
+      const response = await fetch(`/api/vendor/store-assets?kind=${kind}`, {
+        method: 'POST', headers: { 'Content-Type': file.type }, body: file
+      });
+      const result = await response.json();
+      if (assetSession.current !== scope) return;
+      if (!response.ok || result.kind !== kind || typeof result.url !== 'string' || !result.url.startsWith(`/api/vendor/store-assets?kind=${kind}&v=`)) {
+        notify(result.error || 'Image replacement was not confirmed.', 'error');
+        return;
+      }
+      const field = { logo: 'logoUrl', banner: 'coverBannerUrl', favicon: 'faviconUrl' }[kind];
+      setSettings(prev => ({ ...prev, [field]: result.url }));
+      notify('Store image saved.');
+    } catch {
+      if (assetSession.current === scope) notify('Image replacement was not confirmed. Refresh before retrying.', 'error');
+    } finally {
+      busy.delete(kind);
+      if (assetSession.current === scope) setIsUploading(prev => ({ ...prev, [kind]: false }));
+    }
   };
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -119,7 +161,8 @@ export default function StoreSettingsPage() {
     saving.current = true;
     setIsSaving(true);
     try {
-      const result = await saveStoreSettings({revision, display_name:settings.storeName, tagline:settings.tagline, description:settings.description, support_email:settings.supportEmail, support_phone:settings.supportPhone});
+      const {primaryColor,accentColor,storeTheme,cardStyle,defaultLanguage,timezone,whatsappNumber,businessHours,physicalAddress}=settings;
+      const result = await saveExtendedStoreSettings({revision, display_name:settings.storeName, tagline:settings.tagline, description:settings.description, support_email:settings.supportEmail, support_phone:settings.supportPhone, preferences:{primaryColor,accentColor,storeTheme,cardStyle,defaultLanguage,timezone,whatsappNumber,businessHours,physicalAddress}});
       if (!result?.success) { setRevision(null); setStoreError(result?.error || 'Save not confirmed. Reload before retrying.'); notify(result?.error || 'Save not confirmed.', 'error'); }
       else { applyStore(result.settings); notify('Store settings saved.'); }
     } catch { setRevision(null); setStoreError('Save not confirmed. Reload before retrying.'); notify('Save not confirmed.', 'error'); }
@@ -151,7 +194,7 @@ export default function StoreSettingsPage() {
         </div>
       )}
 
-      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Display name, tagline, description and public support contacts are saved together. Other controls are previews only; branding assets, localization and verified business identity are not changed.</p>
+      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Appearance, language, timezone and support details are saved together with store text. Images save separately on upload. Market requests and primary market changes save separately. Primary warehouse changes save separately. Tax documents are submitted separately for administrator review.</p>
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Store Settings & Branding</h1>
@@ -164,7 +207,7 @@ export default function StoreSettingsPage() {
           className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-2.5 rounded-xl text-sm flex items-center gap-2 shadow-lg shadow-blue-600/20 transition-all disabled:opacity-50"
         >
           {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          Save Store Name
+          Save Store Settings
         </button>
       </div>
 
@@ -176,13 +219,16 @@ export default function StoreSettingsPage() {
             <Store className="w-5 h-5 text-blue-600" />
             <h2>Store Branding</h2>
           </div>
+          {assetError && <p role="alert" className="text-xs text-red-700">{assetError} <button type="button" className="underline" onClick={() => setAssetReload(n => n + 1)}>Retry</button></p>}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Store Cover Banner */}
             <div className="md:col-span-2 space-y-2">
               <label className="block text-xs font-bold text-slate-700">Store Cover Banner</label>
               <div 
-                onClick={() => notify("Image upload is unavailable.", "error")}
+                onClick={() => assetsReady && !isUploading.banner && bannerInputRef.current?.click()}
+                role="button" tabIndex={assetsReady && !isUploading.banner ? 0 : -1} aria-disabled={!assetsReady || !!isUploading.banner}
+                onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (assetsReady && !isUploading.banner) bannerInputRef.current?.click(); } } }
                 className="h-36 border-2 border-dashed border-slate-200 hover:border-blue-500 rounded-xl flex flex-col items-center justify-center bg-slate-50 hover:bg-blue-50/30 transition-all cursor-pointer relative overflow-hidden group"
               >
                 {settings.coverBannerUrl ? (
@@ -200,14 +246,16 @@ export default function StoreSettingsPage() {
                   </div>
                 )}
               </div>
-              <input ref={bannerInputRef} type="file" accept="image/*" disabled className="hidden" onChange={(e) => handleImageUpload(e, 'banner')} />
+              <input ref={bannerInputRef} type="file" accept="image/jpeg,image/png,image/webp" disabled={!assetsReady || !!isUploading.banner} className="hidden" onChange={(e) => handleImageUpload(e, 'banner')} />
             </div>
 
             {/* Store Logo */}
             <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-700">Store Logo</label>
               <div 
-                onClick={() => notify("Image upload is unavailable.", "error")}
+                onClick={() => assetsReady && !isUploading.logo && logoInputRef.current?.click()}
+                role="button" tabIndex={assetsReady && !isUploading.logo ? 0 : -1} aria-disabled={!assetsReady || !!isUploading.logo}
+                onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (assetsReady && !isUploading.logo) logoInputRef.current?.click(); } } }
                 className="h-36 border-2 border-dashed border-slate-200 hover:border-blue-500 rounded-xl flex flex-col items-center justify-center bg-slate-50 hover:bg-blue-50/30 transition-all cursor-pointer relative overflow-hidden p-4 text-center"
               >
                 {settings.logoUrl ? (
@@ -227,7 +275,7 @@ export default function StoreSettingsPage() {
                   </div>
                 )}
               </div>
-              <input ref={logoInputRef} type="file" accept="image/*" disabled className="hidden" onChange={(e) => handleImageUpload(e, 'logo')} />
+              <input ref={logoInputRef} type="file" accept="image/jpeg,image/png,image/webp" disabled={!assetsReady || !!isUploading.logo} className="hidden" onChange={(e) => handleImageUpload(e, 'logo')} />
             </div>
           </div>
 
@@ -247,7 +295,7 @@ export default function StoreSettingsPage() {
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Store Custom URL Slug</label>
               <div className="flex rounded-xl border border-slate-200 overflow-hidden text-sm focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-600">
-                <span className="bg-slate-50 text-slate-400 px-3 py-2 text-xs border-r border-slate-200 flex items-center">criticpick.com/store/</span>
+                <span className="bg-slate-50 text-slate-400 px-3 py-2 text-xs border-r border-slate-200 flex items-center">Store slug</span>
                 <input
                   type="text"
                   value={settings.slug}
@@ -288,7 +336,7 @@ export default function StoreSettingsPage() {
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
             <div>
               <span className="block text-xs font-bold text-slate-700">Store Favicon</span>
-              <span className="text-[11px] text-slate-400">Small icon for browser tabs (PNG or ICO, 32x32px)</span>
+              <span className="text-[11px] text-slate-400">Small icon for browser tabs (PNG, JPEG or WebP, 32x32px)</span>
             </div>
             <div className="flex items-center gap-3">
               {settings.faviconUrl && (
@@ -296,13 +344,14 @@ export default function StoreSettingsPage() {
               )}
               <button
                 type="button"
-                onClick={() => notify("Image upload is unavailable.", "error")}
+                onClick={() => assetsReady && !isUploading.favicon && faviconInputRef.current?.click()}
+                disabled={!assetsReady || !!isUploading.favicon}
                 className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"
               >
                 {isUploading.favicon ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                 Upload Favicon
               </button>
-              <input ref={faviconInputRef} type="file" accept="image/*" disabled className="hidden" onChange={(e) => handleImageUpload(e, 'favicon')} />
+              <input ref={faviconInputRef} type="file" accept="image/jpeg,image/png,image/webp" disabled={!assetsReady || !!isUploading.favicon} className="hidden" onChange={(e) => handleImageUpload(e, 'favicon')} />
             </div>
           </div>
         </div>
@@ -321,14 +370,14 @@ export default function StoreSettingsPage() {
                 <input
                   type="color"
                   value={settings.primaryColor}
-                  disabled
+                  disabled={isSaving}
                   onChange={(e) => handleChange('primaryColor', e.target.value)}
                   className="w-8 h-8 rounded-lg cursor-pointer border-0"
                 />
                 <input
                   type="text"
                   value={settings.primaryColor}
-                  disabled
+                  disabled={isSaving}
                   onChange={(e) => handleChange('primaryColor', e.target.value)}
                   className="w-full text-xs font-mono text-slate-700 outline-none uppercase"
                 />
@@ -341,14 +390,14 @@ export default function StoreSettingsPage() {
                 <input
                   type="color"
                   value={settings.accentColor}
-                  disabled
+                  disabled={isSaving}
                   onChange={(e) => handleChange('accentColor', e.target.value)}
                   className="w-8 h-8 rounded-lg cursor-pointer border-0"
                 />
                 <input
                   type="text"
                   value={settings.accentColor}
-                  disabled
+                  disabled={isSaving}
                   onChange={(e) => handleChange('accentColor', e.target.value)}
                   className="w-full text-xs font-mono text-slate-700 outline-none uppercase"
                 />
@@ -359,7 +408,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Store Theme</label>
               <select
                 value={settings.storeTheme}
-                  disabled
+                  disabled={isSaving}
                 onChange={(e) => handleChange('storeTheme', e.target.value)}
                 className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -373,7 +422,7 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Product Card Style</label>
               <select
                 value={settings.cardStyle}
-                  disabled
+                  disabled={isSaving}
                 onChange={(e) => handleChange('cardStyle', e.target.value)}
                 className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -393,42 +442,12 @@ export default function StoreSettingsPage() {
             <h2>Multi-Country & Localization</h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Primary Market</label>
-              <select
-                value={settings.primaryMarket}
-                  disabled
-                onChange={(e) => handleChange('primaryMarket', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
-              >
-                {MARKET_OPTIONS.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Primary Currency</label>
-              <select
-                value={settings.primaryCurrency}
-                  disabled
-                onChange={(e) => handleChange('primaryCurrency', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
-              >
-                <option value="USD ($)">USD ($)</option>
-                <option value="PKR (Rs)">PKR (Rs)</option>
-                <option value="GBP (£)">GBP (£)</option>
-                <option value="EUR (€)">EUR (€)</option>
-                <option value="AED (AED)">AED (AED)</option>
-              </select>
-            </div>
-
+          <VendorMarketControls key={vendorData.id} disabled={isSaving}>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Default Language</label>
               <select
                 value={settings.defaultLanguage}
-                  disabled
+                  disabled={isSaving}
                 onChange={(e) => handleChange('defaultLanguage', e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
@@ -442,67 +461,21 @@ export default function StoreSettingsPage() {
               <label className="block text-xs font-bold text-slate-700 mb-1">Timezone</label>
               <select
                 value={settings.timezone}
-                  disabled
+                  disabled={isSaving}
                 onChange={(e) => handleChange('timezone', e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none bg-white font-medium"
               >
-                <option value="Asia/Karachi">Asia/Karachi (GMT+5)</option>
-                <option value="Europe/London">Europe/London (GMT+0)</option>
-                <option value="America/New_York">America/New_York (GMT-5)</option>
-                <option value="Asia/Dubai">Asia/Dubai (GMT+4)</option>
+                <option value="Asia/Karachi">Asia/Karachi</option>
+                <option value="Europe/London">Europe/London</option>
+                <option value="America/New_York">America/New_York</option>
+                <option value="Asia/Dubai">Asia/Dubai</option>
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Warehouse / Origin</label>
-              <input
-                type="text"
-                value={settings.warehouseOrigin}
-                  disabled
-                onChange={(e) => handleChange('warehouseOrigin', e.target.value)}
-                placeholder="e.g. Lahore, Pakistan"
-                className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm outline-none"
-              />
-            </div>
+            <RegisteredWarehouses settings key={vendorData?.id} owner={vendorData?.id} />
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Tax / VAT Number</label>
-              <input
-                type="text"
-                value={settings.taxNumber}
-                  disabled
-                onChange={(e) => handleChange('taxNumber', e.target.value)}
-                placeholder="e.g. STRN-9021-X"
-                className="w-full px-3.5 py-2 border border-slate-200 rounded-xl text-sm outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Available Markets Checkboxes */}
-          <div className="pt-4 border-t border-slate-100 space-y-3">
-            <span className="block text-xs font-bold text-slate-900">Available Markets</span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-              {MARKET_OPTIONS.map((market) => {
-                const checked = settings.availableMarkets.includes(market);
-                return (
-                  <label
-                    key={market}
-                    aria-disabled="true"
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all select-none ${
-                      checked
-                        ? 'bg-blue-50 border-blue-500 text-blue-700'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${checked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300'}`}>
-                      {checked && <Check className="w-3 h-3 stroke-[3]" />}
-                    </div>
-                    {market}
-                  </label>
-                );
-              })}
-            </div>
-          </div>
+            <TaxDrafts key={vendorData.id} owner={vendorData.id} />
+          </VendorMarketControls>
         </div>
 
         {/* 4. Business Support Info */}
@@ -537,7 +510,7 @@ export default function StoreSettingsPage() {
                   value={settings.supportPhone}
                   disabled={isSaving}
                   onChange={(e) => handleChange('supportPhone', e.target.value)}
-                  placeholder="+92 300 1234567"
+                  placeholder="+923001234567"
                   className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
                 />
               </div>
@@ -550,9 +523,9 @@ export default function StoreSettingsPage() {
                 <input
                   type="text"
                   value={settings.whatsappNumber}
-                  disabled
+                  disabled={isSaving}
                   onChange={(e) => handleChange('whatsappNumber', e.target.value)}
-                  placeholder="+92 300 1234567"
+                  placeholder="+923001234567"
                   className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
                 />
               </div>
@@ -565,7 +538,7 @@ export default function StoreSettingsPage() {
                 <input
                   type="text"
                   value={settings.businessHours}
-                  disabled
+                  disabled={isSaving}
                   onChange={(e) => handleChange('businessHours', e.target.value)}
                   placeholder="Mon - Sat: 9:00 AM - 6:00 PM"
                   className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
@@ -581,9 +554,9 @@ export default function StoreSettingsPage() {
               <textarea
                 rows={2}
                 value={settings.physicalAddress}
-                  disabled
+                  disabled={isSaving}
                 onChange={(e) => handleChange('physicalAddress', e.target.value)}
-                placeholder="Suite 402, Business Center, Main Boulevard, Lahore, Pakistan"
+                placeholder="Enter your business contact address"
                 className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm outline-none"
               />
             </div>
@@ -598,7 +571,7 @@ export default function StoreSettingsPage() {
             className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-8 py-3 rounded-xl text-sm flex items-center gap-2 shadow-xl shadow-blue-600/20 transition-all disabled:opacity-50"
           >
             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            Save Store Name
+            Save Store Settings
           </button>
         </div>
 

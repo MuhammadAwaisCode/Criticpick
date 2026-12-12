@@ -1,3 +1,5 @@
+import { readSubmission } from './vendor-submission.js';
+
 export function verificationInput(email, token) {
   if (typeof email !== 'string' || email.length > 254) return null;
   const address = email.trim().toLowerCase();
@@ -18,7 +20,15 @@ export async function verificationDestination(db, account, intent, permissions) 
   if (intent === 'vendor') {
     const destination = await authorizedDestination(db, account, 'vendor');
     if (destination === '/vendoradmin/profile') return destination;
-    if (isActiveCustomer(account) && !hasRole(account, 'vendor') && !hasRole(account, 'superadmin')) return '/vendor-application';
+    if (isActiveCustomer(account) && !hasRole(account, 'vendor') && !hasRole(account, 'superadmin')) {
+      try {
+        const application = await readSubmission(db);
+        if (application.stage === 'submitted') return '/vendor-application/submit';
+      } catch {
+        // The application page independently checks eligibility and can retry its draft read.
+      }
+      return '/vendor-application';
+    }
     return null;
   }
   return isActiveCustomer(account) ? '/profile' : null;

@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { verificationDestination } from '@/lib/email-verification';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { getAccount, getVendorStatus, isActiveCustomer, hasRole } from '@/lib/permissions.js';
+import { getAccount, authorizedDestination, isActiveCustomer, hasRole } from '@/lib/permissions.js';
 import {
   Mail,
   Lock,
@@ -62,17 +63,18 @@ export default function VendorSignIn() {
         email: formValues.identifier.trim().toLowerCase(),
         password: formValues.password,
       });
+      if (error?.code === 'email_not_confirmed') {
+        router.replace('/verify-email?intent=vendor');
+        return;
+      }
       if (error) throw error;
       signedIn = true;
       if (!data?.session) throw new Error('Missing session');
       const account = await getAccount(supabase);
-      const status = await getVendorStatus(supabase, account);
-      if (status !== 'active' && isActiveCustomer(account) && !hasRole(account, 'vendor') && !hasRole(account, 'superadmin')) {
-        router.replace('/vendor-application');
-        return;
-      }
-      if (status !== 'active') throw new Error('Vendor access denied');
-      router.replace('/vendoradmin/profile');
+      if (!data.user?.id || account?.id !== data.user.id) throw new Error('Session identity mismatch');
+      const destination = await verificationDestination(supabase, account, 'vendor', { authorizedDestination, isActiveCustomer, hasRole });
+      if (!destination) throw new Error('Vendor access denied');
+      router.replace(destination);
     } catch {
       if (signedIn) {
         try {

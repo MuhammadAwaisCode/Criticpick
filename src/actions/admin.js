@@ -1,5 +1,6 @@
 'use server';
 
+import { readVendorReviewQueue } from '@/lib/vendor-review-queue';
 import { createClient } from '@/lib/supabase/server';
 import { getAccount, isAuthorizedSuperAdmin } from '@/lib/permissions.js';
 
@@ -8,7 +9,7 @@ async function requireAdmin(supabase) {
   return isAuthorizedSuperAdmin(account) ? account : null;
 }
 
-async function selectRows(supabase, table, columns = '*', newestFirst = false) {
+async function selectRows(supabase, table, columns, newestFirst = false) {
   let query = supabase.from(table).select(columns);
   if (newestFirst) query = query.order('created_at', { ascending: false });
   const { data, error } = await query;
@@ -21,31 +22,31 @@ function mapStatus(value) {
   return value === 'pending_admin' ? 'Pending' : value.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 }
 
+async function visibleCount(db, table) {
+  const { count, error } = await db.from(table).select('id', { count: 'exact', head: true });
+  if (error || !Number.isSafeInteger(count) || count < 0) throw new Error('Count unavailable.');
+  return count;
+}
+
 export async function fetchAdminDashboardData() {
   const supabase = await createClient();
   if (!await requireAdmin(supabase)) return null;
 
-  const [profiles, vendors, reviews, categories, inventory, orders, disputes, affiliates, coupons, payouts, gateways, banners] = await Promise.all([
-    selectRows(supabase, 'profiles', 'id, full_name, role, status'),
-    selectRows(supabase, 'vendors', 'id, store_name, email, account_status, created_at', true),
-    selectRows(supabase, 'reviews'),
-    selectRows(supabase, 'categories'),
-    selectRows(supabase, 'inventory'),
-    selectRows(supabase, 'orders'),
-    selectRows(supabase, 'disputes'),
-    selectRows(supabase, 'affiliates', 'id, full_name, referral_code, status, rank, created_at'),
-    selectRows(supabase, 'coupons'),
-    selectRows(supabase, 'payouts', 'id, recipient, type, amount, method, status, affiliate_id, created_at'),
-    // Never send gateway credentials or configuration secrets to the client.
-    selectRows(supabase, 'payment_gateways', 'id'),
-    selectRows(supabase, 'banners'),
+  const [users, vendorApps, payouts, categories, affiliates, payoutCount] = await Promise.allSettled([
+    selectRows(supabase, 'profiles', 'id,full_name,role,status').then(rows => rows.map(row => ({
+      id: row.id, name: row.full_name || 'Unavailable', role: row.role,
+      status: row.status === 'active' ? 'Active' : row.status || 'Unknown',
+    }))),
+    readVendorReviewQueue(supabase),
+    selectRows(supabase, 'payouts', 'id,recipient,amount,method,status', true),
+    visibleCount(supabase, 'categories'),
+    visibleCount(supabase, 'affiliates'),
+    visibleCount(supabase, 'payouts'),
   ]);
-
+  const available = result => result.status === 'fulfilled' ? result.value : null;
   return {
-    users: profiles.map(p => ({ id: p.id, name: p.full_name || '—', email: null, role: p.role,
-      status: ['approved', 'active'].includes(p.status) ? 'Active' : mapStatus(p.status) })),
-    vendorApps: vendors.map(v => ({ id: v.id, storeName: v.store_name, email: v.email, status: mapStatus(v.account_status) })),
-    reviews, categories, inventory, orders, disputes, affiliates, coupons, payouts, gateways, banners,
+    users: available(users), vendorApps: available(vendorApps), payouts: available(payouts),
+    payoutCount: available(payoutCount), categories: available(categories), affiliates: available(affiliates),
   };
 }
 
@@ -75,16 +76,12 @@ export async function releasePayoutAction() {
 export async function fetchSuperAdminOverview() {
   const supabase = await createClient();
   if (!await requireAdmin(supabase)) return null;
-  const [vendors, payouts] = await Promise.all([
-    selectRows(supabase, 'vendors', 'id, store_name, country, account_status, created_at', true),
+  const [applications, payouts] = await Promise.all([
+    readVendorReviewQueue(supabase),
     selectRows(supabase, 'payouts', 'id, recipient, type, amount, status, created_at', true),
   ]);
   return {
-    applications: vendors.filter(v => v.account_status === 'pending_admin').map(v => ({
-      id: v.id, name: v.store_name || 'Unnamed store', type: 'Vendor',
-      country: v.country || 'Unknown', date: v.created_at?.slice(0, 10) || 'Unknown',
-      avatar: (v.store_name || '?').slice(0, 2).toUpperCase(),
-    })),
+    applications: applications.map(app => ({ ...app, avatar: app.name.slice(0, 2).toUpperCase() })),
     payouts: payouts.map(p => ({
       id: p.id, recipient: p.recipient, type: p.type, amount: p.amount,
       due: 'Unverified', status: mapStatus(p.status),

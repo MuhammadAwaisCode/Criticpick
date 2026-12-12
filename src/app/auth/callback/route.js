@@ -23,13 +23,10 @@ export async function GET(request) {
     const account = await getAccount(db);
     const role = requestedRole(searchParams);
     const affiliate = role === 'affiliate' || role === 'affiliater';
-    if (affiliate && (!data?.user?.id || account?.id !== data.user.id)) throw new Error('Identity mismatch');
-    const destination = affiliate
-      ? await verificationDestination(db, account, 'affiliate', { authorizedDestination })
+    if ((affiliate || role === 'vendor') && (!data?.user?.id || account?.id !== data.user.id)) throw new Error('Identity mismatch');
+    const destination = affiliate || role === 'vendor'
+      ? await verificationDestination(db, account, affiliate ? 'affiliate' : 'vendor', { authorizedDestination, isActiveCustomer, hasRole })
       : await authorizedDestination(db, account, role);
-    if (!destination && role === 'vendor' && isActiveCustomer(account) && !hasRole(account, 'vendor') && !hasRole(account, 'superadmin')) {
-      return NextResponse.redirect(new URL('/vendor-application', origin));
-    }
     if (destination) return NextResponse.redirect(new URL(destination, origin));
   } catch { /* Deny access on errors. */ }
   try { await db.auth.signOut({ scope: 'local' }); } catch {}

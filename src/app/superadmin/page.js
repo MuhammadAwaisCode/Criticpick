@@ -2,13 +2,16 @@
 
 import Link from 'next/link';
 import { LayoutDashboard, ShieldCheck, Truck, Wallet } from 'lucide-react';
-import React, { useState, useEffect, useRef } from 'react';
-import { fetchSuperAdminOverview, approveVendorAction } from '@/actions/admin';
+import React, { useState, useEffect, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { vendorReviewPath } from '@/lib/vendor-review-queue';
+import { fetchSuperAdminOverview } from '@/actions/admin';
 
 export default function SuperAdminDashboard() {
   /* ==========================================================
      STATE MANAGEMENT
      ========================================================== */
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modFilter, setModFilter] = useState('all');
@@ -18,8 +21,7 @@ export default function SuperAdminDashboard() {
   const [ledgerRows, setLedgerRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const [busy, navigate] = useTransition();
   const [payoutModal, setPayoutModal] = useState({ isOpen: false, row: null });
   const [overrideForm, setOverrideForm] = useState({ recipient: '', amount: '', reason: '' });
   // No authoritative logistics, audit, or financial settlement source has been supplied.
@@ -75,23 +77,9 @@ export default function SuperAdminDashboard() {
      ACTION HANDLERS
      ========================================================== */
   const unavailable = () => triggerToast('This operation requires a verified backend.', 'error');
-  const handleApplicationDecision = async (id, action) => {
-    const app = applications.find(item => item.id === id);
-    if (!app || lock.current) return;
-    if (action !== 'approve' || app.type !== 'Vendor') return unavailable();
-    lock.current = true;
-    setBusy(true);
-    try {
-      const result = await approveVendorAction(id);
-      if (!result?.success) throw new Error(result?.error || 'Approval failed.');
-      setApplications(prev => prev.filter(item => item.id !== id));
-      triggerToast('Vendor approval confirmed.');
-    } catch (err) {
-      triggerToast(err.message || 'Approval failed.', 'error');
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
+  const handleApplicationDecision = (id, action) => {
+    if (action !== 'approve') return unavailable();
+    navigate(() => router.push(vendorReviewPath(id)));
   };
   const handleApplyOverrideForm = (e) => { e.preventDefault(); unavailable(); };
   const triggerReleasePayoutModal = (row) => setPayoutModal({ isOpen: true, row });
@@ -169,6 +157,7 @@ export default function SuperAdminDashboard() {
                   ) : null}
                 </button>
               ))}
+              <Link href="/superadmin/market-requests" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Market requests</Link>
               <Link href="/superadmin/affiliate-applications" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Affiliate applications</Link>
               <Link href="/superadmin/catalogue" className="px-4 py-3 text-sm font-semibold text-purple-800 hover:bg-purple-50 rounded-xl">Vendor &amp; catalogue management</Link>
             </nav>
@@ -339,7 +328,7 @@ export default function SuperAdminDashboard() {
 
                         <div className="flex flex-col sm:flex-row gap-2 justify-end xl:w-auto">
                           <button 
-                            disabled title="Use Vendor & catalogue management"
+                            onClick={() => handleApplicationDecision(app.id, 'approve')} disabled={busy} title="Use Vendor & catalogue management"
                             className="bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition-colors flex items-center gap-1.5 w-full sm:w-auto"
                           >
                             Approve

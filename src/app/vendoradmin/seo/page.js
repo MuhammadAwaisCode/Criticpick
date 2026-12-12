@@ -9,6 +9,7 @@ import {
   Search, 
   AlertCircle 
 } from 'lucide-react';
+import { useVendorSection } from '@/context/useVendorSection';
 import { useVendor } from '@/context/VendorContext';
 
 // Safe & Exact Brand SVG Icons
@@ -50,7 +51,8 @@ export default function SeoSocialPage() {
   const { vendorData, loading: isLoadingVendor, error: vendorError } = useVendor();
 
   const [toast, setToast] = useState(null);
-  const isSaving = false;
+  const seo = useVendorSection('seo',vendorData?.id);
+  const [isSaving,setSaving] = useState(false);
   const [errors, setErrors] = useState({});
   const toastTimeoutRef = useRef(null);
 
@@ -78,15 +80,11 @@ export default function SeoSocialPage() {
   });
 
   useEffect(() => {
-    if (vendorData) {
-      setSeoInfo(prev => ({
-        ...prev,
-        metaTitle: vendorData.metaTitle || vendorData.storeName || '',
-        metaDescription: vendorData.metaDescription || '',
-        metaKeywords: vendorData.metaKeywords || '',
-      }));
-    }
-  }, [vendorData]);
+    if (seo.record?.success) setSeoInfo({
+      metaTitle:'', metaDescription:'', metaKeywords:'', facebookUrl:'', instagramUrl:'',
+      tiktokUrl:'', youtubeUrl:'', twitterUrl:'', ...seo.record.fields,
+    });
+  }, [seo.record]);
 
   const handleChange = (field, value) => {
     setSeoInfo((prev) => ({ ...prev, [field]: value }));
@@ -118,10 +116,15 @@ export default function SeoSocialPage() {
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validateForm()) { notify('Please correct highlighted validation errors.', 'error'); return; }
-    notify('SEO settings are a local draft. Saving requires verified database storage.', 'error');
+    if (!seo.record?.success || isSaving) return;
+    setSaving(true);
+    try {
+      const result = await seo.save(seoInfo);
+      notify(result.success ? 'SEO settings saved.' : result.error,result.success ? 'success' : 'error');
+    } catch { notify('Save not confirmed.', 'error'); } finally { setSaving(false); }
   };
 
   if (isLoadingVendor) {
@@ -146,7 +149,7 @@ export default function SeoSocialPage() {
         </div>
       )}
 
-      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Preview only. SEO and social settings are not persisted until database integration.</p>
+      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">{seo.record?.error || 'Store metadata and social links. Search indexing is controlled by the search provider.'}</p>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">SEO & Social Media</h1>
@@ -155,11 +158,11 @@ export default function SeoSocialPage() {
         <button
           form="seo-form"
           type="submit"
-          disabled={isSaving}
+          disabled={isSaving || !seo.record?.success}
           className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-5 py-2.5 rounded-xl text-xs flex items-center gap-2 transition-all disabled:opacity-50 shadow-md cursor-pointer"
         >
           {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          Check SEO Draft
+          Save SEO Settings
         </button>
       </div>
 
@@ -308,11 +311,11 @@ export default function SeoSocialPage() {
         <div className="flex justify-end pt-2">
           <button
             type="submit"
-            disabled={isSaving}
+            disabled={isSaving || !seo.record?.success}
             className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-8 py-3 rounded-xl text-xs flex items-center gap-2 shadow-xl transition-all disabled:opacity-50 cursor-pointer"
           >
             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            Check SEO Draft
+            Save SEO Settings
           </button>
         </div>
       </form>

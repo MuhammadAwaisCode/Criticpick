@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getAccount, getVendorStatus } from '@/lib/permissions.js';
 import { isUuid } from '@/lib/vendor-catalogue-input';
 import { ownedPage, storeParams, storeSnapshot } from '@/services/vendor/catalogue';
+import { diagnose } from '@/lib/vendor-operation-diagnostic';
 const fail = error => ({ success: false, error });
 async function session() {
   const db = await createClient();
@@ -35,8 +36,16 @@ export async function getStoreSettings() {
   try {
     const s = await session(); if (!s) return fail('An active vendor account is required.');
     const {data,error} = await s.db.rpc('cp_vendor_store_settings');
-    return error ? fail('Could not load store settings.') : {success:true,settings:storeSnapshot(data)};
-  } catch { return fail('Could not load store settings.'); }
+    if (error) diagnose('store.read',error,'database');
+    if (error) return fail(error.code === '42501' ? 'Store settings access denied.' : 'Store settings RPC unavailable.');
+    if ((data && typeof data === 'object' && 'vendor_id' in data && data.vendor_id !== s.id) ||
+        (Array.isArray(data) && data.some(row => row && 'vendor_id' in row && row.vendor_id !== s.id))) throw Error();
+    if (data == null || (Array.isArray(data) && data.length === 0)) {
+      diagnose('store.read',null,'missing_record');
+      return fail('No saved store settings record was returned.');
+    }
+    return {success:true,settings:storeSnapshot(data)};
+  } catch (error) { diagnose('store.read',error,'invalid_response'); return fail('Store settings response could not be verified.'); }
 }
 export async function saveStoreSettings(input) {
   try {
@@ -44,8 +53,11 @@ export async function saveStoreSettings(input) {
     try { params=storeParams(input); } catch(e) { return fail(e.message); }
     const s=await session(); if(!s) return fail('An active vendor account is required.');
     const {data,error}=await s.db.rpc('cp_vendor_save_store_settings',params);
+    if (error) diagnose('store.save',error,'database');
     if (error?.code==='40001') return fail('Settings changed. Reload before retrying.');
     if(error) return fail('Save not confirmed. Reload before retrying.');
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row && 'vendor_id' in row && row.vendor_id !== s.id) throw Error();
     return {success:true,settings:storeSnapshot(data,params)};
   } catch {return fail('Save not confirmed. Reload before retrying.');}
 }

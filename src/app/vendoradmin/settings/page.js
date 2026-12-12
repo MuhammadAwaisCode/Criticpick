@@ -18,6 +18,8 @@ import {
   Clock,
   Bell,
 } from 'lucide-react';
+import { useVendorSection } from '@/context/useVendorSection';
+import { getStoreSettings, saveStoreSettings } from '@/actions/vendorOperationsActions';
 import { useVendor } from '@/context/VendorContext';
 import { useVendorData } from '../context/VendorDataContext';
 
@@ -67,7 +69,8 @@ function ToggleSwitch({ checked, onChange }) {
 }
 
 export default function SettingsPage() {
-  const { vendorData, updateStoreSettings, loading, error: vendorError } = useVendor();
+  const { vendorData, loading, error: vendorError } = useVendor();
+  const contacts = useVendorSection('profile',vendorData?.id);
   const { triggerToast } = useVendorData();
   const busy = useRef(false);
   const timer = useRef(null);
@@ -78,24 +81,21 @@ export default function SettingsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState(null); // 'success' | 'error' | null
 
-  // Seed the form once vendorData loads from context (async fetch under the hood).
-  // Switching tabs never touches this state, so values persist across tabs.
+  const [snapshot, setSnapshot] = useState(null);
+  const [storeError, setStoreError] = useState('');
   useEffect(() => {
-    if (vendorData) {
-      setFormState((prev) => ({
-        ...prev,
-        storeName: vendorData.storeName ?? prev.storeName,
-        contactName: vendorData.contactName ?? prev.contactName,
-        supportEmail: vendorData.supportEmail ?? prev.supportEmail,
-        description: vendorData.description ?? prev.description,
-        flatShippingRate: vendorData.flatShippingRate ?? prev.flatShippingRate,
-        freeShippingThreshold: vendorData.freeShippingThreshold ?? prev.freeShippingThreshold,
-        estimatedDeliveryDays: vendorData.estimatedDeliveryDays ?? prev.estimatedDeliveryDays,
-        notifyNewOrder: vendorData.notifyNewOrder ?? prev.notifyNewOrder,
-        notifyLowStock: vendorData.notifyLowStock ?? prev.notifyLowStock,
-        notifyReviewAlert: vendorData.notifyReviewAlert ?? prev.notifyReviewAlert,
-      }));
-    }
+    let active = true;
+    setSnapshot(null);
+    if (vendorData) getStoreSettings().then(result => {
+      if (!active) return;
+      if (!result.success) { setStoreError(result.error); return; }
+      setStoreError('');
+      const row = result.settings;
+      setSnapshot(row);
+      setFormState(prev => ({...prev, storeName:row.display_name, supportEmail:row.support_email,
+        description:row.description, contactName:vendorData.contactName || ''}));
+    }).catch(() => { if (active) setStoreError('Could not load store settings.'); });
+    return () => { active = false; };
   }, [vendorData]);
 
   const handleChange = (field) => (e) => {
@@ -107,15 +107,17 @@ export default function SettingsPage() {
   };
 
   const handleSave = async () => {
-    if (busy.current || !vendorData || activeTab !== 0) return;
+    if (busy.current || !snapshot || !vendorData || activeTab !== 0) return;
     busy.current = true;
     setIsSaving(true);
     setSaveStatus(null);
     try {
-      const result = await updateStoreSettings({ storeName: formState.storeName, contactName: formState.contactName });
-      const failed = !result || Boolean(result.error);
-      setSaveStatus(failed ? 'error' : 'success');
-      triggerToast(failed ? result?.error?.message || 'Save failed.' : 'Store name and contact name saved.', failed ? 'error' : 'success');
+      const result = await saveStoreSettings({...snapshot, display_name:formState.storeName,
+        support_email:formState.supportEmail, description:formState.description});
+      if (!result.success) { setSnapshot(null); setStoreError(result.error + ' Reload the page before retrying.'); throw Error(); }
+      setSnapshot(result.settings);
+      setSaveStatus('success');
+      triggerToast('Store settings saved.', 'success');
     } catch { setSaveStatus('error'); triggerToast('Save failed.', 'error'); }
     finally {
       busy.current = false;
@@ -130,7 +132,7 @@ export default function SettingsPage() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-12">
-      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Only store name and contact name can be saved. Payment details, shipping settings and email preferences are unavailable until secure persistence is configured.</p>
+      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">{storeError || 'Store name, description and support email use the Store Settings record.'} Payment details, shipping settings and email preferences are unavailable until secure persistence is configured.</p>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Store Settings</h1>
@@ -140,7 +142,7 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={handleSave}
-            disabled={isSaving || activeTab !== 0}
+            disabled={!snapshot || isSaving || activeTab !== 0}
             className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-6 py-2.5 rounded-xl text-xs flex items-center gap-2 transition-all shadow-sm disabled:opacity-60"
           >
             {isSaving ? (
@@ -208,8 +210,8 @@ export default function SettingsPage() {
                       <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
-                        value={formState.contactName}
-                        disabled={isSaving}
+                        value={contacts.record?.fields?.contactName ?? formState.contactName}
+                        readOnly
                         onChange={handleChange('contactName')}
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
                       />
@@ -222,7 +224,7 @@ export default function SettingsPage() {
                       <input
                         type="email"
                         value={formState.supportEmail}
-                        disabled
+                        disabled={!snapshot || isSaving}
                         onChange={handleChange('supportEmail')}
                         className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-slate-900 outline-none"
                       />
@@ -235,7 +237,7 @@ export default function SettingsPage() {
                   <textarea
                     rows="4"
                     value={formState.description}
-                        disabled
+                        disabled={!snapshot || isSaving}
                     onChange={handleChange('description')}
                     className="w-full p-4 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-slate-900 outline-none"
                   />

@@ -24,6 +24,7 @@ import {
   Truck
 } from 'lucide-react';
 import LogoutButton from '@/components/LogoutButton';
+import { VendorNotifications } from '@/context/VendorNotifications';
 import { fetchNotifications, markAllNotificationsReadAction } from '@/actions/notificationActions';
 import { VendorDataProvider, useVendorData } from './context/VendorDataContext';
 import { VendorProvider, useVendor } from '@/context/VendorContext';
@@ -85,7 +86,8 @@ function VendorLayoutContent({ children }) {
   const notifRef = useRef(null);
   const profileRef = useRef(null);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const [unreadCount, setUnreadCount] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
   const storeName = vendorData?.storeName || 'Vendor Panel';
   const storeInitial = (vendorData?.storeName?.trim()?.[0] || 'V').toUpperCase();
 
@@ -117,22 +119,30 @@ function VendorLayoutContent({ children }) {
     let active = true;
     setNotificationState('loading');
     setNotifications([]);
+    let next = null;
+    let pending = false;
+    const seen = new Set();
     async function load() {
+      if (pending) return;
+      pending = true;
       try {
-        const result = await fetchNotifications();
+        const result = await fetchNotifications(undefined, next);
         if (!active) return;
-        if (!result?.success || !Array.isArray(result.data)) throw new Error();
-        setNotifications(result.data);
+        if (!result?.success || !Array.isArray(result.data) || result.data.some(row => seen.has(row.id))) throw Error();
+        result.data.forEach(row => seen.add(row.id));
+        next = result.next;
+        setNotifications(previous => previous.concat(result.data));
+        setUnreadCount(result.unreadCount);
+        setHasMore(result.hasMore);
         setNotificationState('ready');
       } catch {
-        if (active) {
-          setNotifications([]);
-          setNotificationState('error');
-        }
-      }
+        if (active) setNotificationState('error');
+      } finally { pending = false; }
     }
+    const more = () => { if (next && pathname === '/vendoradmin/notifications') load(); };
+    window.addEventListener('vendor-notifications-more',more);
     load();
-    return () => { active = false; };
+    return () => { active = false; window.removeEventListener('vendor-notifications-more',more); };
   }, [pathname, notificationRevision]);
 
   const handleMarkAllRead = async () => {
@@ -290,12 +300,13 @@ function VendorLayoutContent({ children }) {
                     </div>
 
                     <div className="max-h-72 overflow-y-auto divide-y divide-gray-50">
-                      {notificationState !== 'ready' ? (
+                      {notificationState === 'ready' && (hasMore || notifications.length > 50) && <p role="status">Showing the latest 50 notifications.</p>}
+                       {notificationState !== 'ready' ? (
                          <p className="text-xs text-gray-400 text-center py-8" role="status">{notificationState === 'loading' ? 'Loading notifications…' : 'Notifications unavailable. Reopen a dashboard page to retry.'}</p>
                        ) : notifications.length === 0 ? (
                         <p className="text-xs text-gray-400 text-center py-8">No notifications yet</p>
                       ) : (
-                        notifications.map((n) => (
+                        notifications.slice(0,50).map((n) => (
                           <div
                             key={n.id}
                             className={`px-4 py-3 flex items-start gap-2.5 ${!n.read ? 'bg-purple-50/40' : ''}`}
@@ -371,7 +382,9 @@ function VendorLayoutContent({ children }) {
 
           {/* Children Pages Render Here */}
           <div className="mx-auto w-full max-w-screen-2xl flex-1 overflow-auto p-4 sm:p-6 lg:p-8">
-            {children}
+            <VendorNotifications.Provider value={{ notifications, status: notificationState, unreadCount, hasMore }}>
+              {children}
+            </VendorNotifications.Provider>
           </div>
         </main>
 

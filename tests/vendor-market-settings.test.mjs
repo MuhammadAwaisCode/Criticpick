@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {marketCurrencies,marketSnapshot,requestReceipt,preferenceReceipt,validRevision,validMarket} from '../src/services/vendor/market-settings.mjs';
+const base=()=>({revision:0,primaryMarket:'PK',primaryCurrency:'PKR',markets:Object.entries(marketCurrencies).map(([code,currency])=>({code,currency,name:code,state:'not_requested',commerceEnabled:false}))});
+test('valid default snapshot',()=>assert.deepEqual(marketSnapshot(base()),base()));
+test('reject missing market',()=>{const b=base();b.markets.pop();assert.throws(()=>marketSnapshot(b));});
+test('reject duplicate market',()=>{const b=base();b.markets[1]=b.markets[0];assert.throws(()=>marketSnapshot(b));});
+test('reject invalid currency',()=>{const b=base();b.primaryCurrency='USD';assert.throws(()=>marketSnapshot(b));});
+test('reject unapproved non-default primary',()=>{const b=base();b.primaryMarket='GB';b.primaryCurrency='GBP';assert.throws(()=>marketSnapshot(b));});
+test('reject invalid market state',()=>{const b=base();b.markets[0].state='live';assert.throws(()=>marketSnapshot(b));});
+test('request receipt must confirm state',()=>{const b=base();assert.throws(()=>requestReceipt(b,'GB',true));b.markets.find(m=>m.code==='GB').state='requested';assert.equal(requestReceipt(b,'GB',true).markets.find(m=>m.code==='GB').state,'requested');});
+test('withdraw receipt must confirm state',()=>{const b=base();b.markets[0].state='approved';assert.throws(()=>requestReceipt(b,'PK',false));b.markets[0].state='withdrawn';assert.equal(requestReceipt(b,'PK',false).markets[0].state,'withdrawn');});
+test('preference receipt requires revision increment',()=>{const b=base();assert.throws(()=>preferenceReceipt(b,'PK',0));b.revision=1;assert.equal(preferenceReceipt(b,'PK',0).revision,1);});
+test('approved primary selection and derived currency',()=>{const b=base();b.markets.find(m=>m.code==='AE').state='approved';b.primaryMarket='AE';b.primaryCurrency='AED';b.revision=1;assert.equal(preferenceReceipt(b,'AE',0).primaryCurrency,'AED');});
+test('invalid revision and prototype key rejected',()=>{assert.equal(validRevision(-1),false);assert.equal(validRevision(1.5),false);assert.equal(validMarket('constructor'),false);});

@@ -3,7 +3,6 @@
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { getAccount, isActiveCustomer, hasRole } from '@/lib/permissions.js';
 import {
   Store,
   Mail,
@@ -117,19 +116,14 @@ export default function VendorSignUp() {
           data: { full_name: form.storeName.trim() },
         },
       });
-      if (error) throw error;
-      sessionCreated = Boolean(data?.session);
-      if (!data?.user) throw new Error('Registration not confirmed');
-      if (!sessionCreated) {
-        setForm(prev => ({ ...prev, password: '', confirmPassword: '' }));
-        window.location.assign('/verify-email?intent=vendor');
-        return;
-      } else {
-        const account = await getAccount(supabase);
-        if (!isActiveCustomer(account) || hasRole(account, 'vendor') || hasRole(account, 'superadmin')) throw new Error('Customer account not verified');
-        window.location.assign('/vendor-application');
+      if (['user_already_exists', 'email_exists'].includes(error?.code)) {
+        window.location.replace('/signin/vendor');
         return;
       }
+      if (error) throw error;
+      sessionCreated = Boolean(data?.session);
+      if (!data?.user?.id || sessionCreated) throw new Error('Expected pending signup');
+      window.location.replace('/signin/vendor');
     } catch {
       let logoutFailed = false;
       if (sessionCreated) {

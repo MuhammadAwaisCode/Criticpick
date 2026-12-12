@@ -11,9 +11,19 @@ export async function listCatalogueCategories() {
   try {
     const db = await createClient();
     const account = await getAccount(db);
-    if (!isAuthorizedSuperAdmin(account) && await getVendorStatus(db, account) !== 'active') return fail('Catalogue access denied.');
-    const { data, error } = await db.from('categories').select('id,name,slug,parent_id').eq('is_active', true).order('name').limit(1000);
-    return error || !Array.isArray(data) ? unavailable() : { success: true, categories: data };
+    const admin = isAuthorizedSuperAdmin(account);
+    if (!admin && await getVendorStatus(db, account) !== 'active') return fail('Catalogue access denied.');
+    const direct = () => db.from('categories').select('id,name,slug,parent_id')
+      .eq('is_active',true).order('name').order('id').limit(1000);
+    let result = admin ? await direct() : await db.rpc('cp_vendor_active_categories');
+    if (!admin && result.error?.code === 'PGRST202') {
+      result = await direct();
+      if (!result.data?.length) return fail('The active category catalogue could not be verified.');
+    }
+    if (result.error || !Array.isArray(result.data) || result.data.some(row =>
+      !isUuid(row?.id) || typeof row.name !== 'string' || typeof row.slug !== 'string' ||
+      (row.parent_id !== null && !isUuid(row.parent_id)))) return unavailable();
+    return {success:true,categories:result.data};
   } catch { return unavailable(); }
 }
 export async function createCatalogueCategory(input) {

@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+const {PGlite}=await import(pathToFileURL(process.argv[2]));
+const db=await PGlite.create();
+const vendor='90000000-0000-0000-0000-000000000001', product='90000000-0000-0000-0000-000000000002', other='90000000-0000-0000-0000-000000000003';
+try{
+ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE ROLE authenticator; CREATE ROLE criticpick_vendor_executor;
+ CREATE SCHEMA criticpick_private; CREATE SCHEMA cp_market; GRANT USAGE ON SCHEMA criticpick_private,cp_market TO criticpick_vendor_executor;
+ CREATE FUNCTION criticpick_private.session_uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT current_setting('test.actor')::uuid $$;
+ CREATE FUNCTION public.cp_catalog_vendor_access(uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT $1=criticpick_private.session_uid() $$;
+ CREATE TABLE vendors(id uuid PRIMARY KEY); CREATE TABLE products(id uuid PRIMARY KEY,vendor_id uuid,currency text,UNIQUE(id,vendor_id));
+ ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+ CREATE TABLE cp_market.markets(code text PRIMARY KEY,currency text);
+ CREATE TABLE cp_market.vendor_access(vendor_id uuid,market_code text,state text);
+ GRANT SELECT ON cp_market.vendor_access,cp_market.markets TO criticpick_vendor_executor;`);
+ await db.query('INSERT INTO vendors VALUES($1),($2)',[vendor,other]);
+ await db.query("INSERT INTO products VALUES($1,$2,'PKR')",[product,vendor]);
+ await db.exec("INSERT INTO cp_market.markets VALUES('GB','GBP'),('US','USD')");
+ await db.query("INSERT INTO cp_market.vendor_access VALUES($1,'GB','approved'),($1,'US','suspended')",[vendor]);
+ await db.exec(await readFile('scripts/regional-listings/01-private-market-drafts.sql','utf8'));
+ await db.exec('SET ROLE authenticated');
+ const actor=id=>db.query("SELECT set_config('test.actor',$1,false)",[id]);
+ const save=async(m,r,p)=>(await db.query('SELECT public.cp_save_regional_draft_v1($1,$2,$3,$4,true) AS result',[product,m,r,p])).rows[0].result;
+ await actor(vendor);
+ assert.deepEqual((await save('GB',0,'2.90')).markets,[{market:'GB',currency:'GBP',revision:1,price:'2.90',available:true}]);
+ await assert.rejects(save('GB',0,'4')); await assert.rejects(save('GB',1,'1.234')); await assert.rejects(save('US',0,'2'));
+ await assert.rejects(db.query('SELECT * FROM cp_market.product_drafts'));
+ assert.equal((await save('GB',1,'3.00')).markets[0].revision,2);
+ await actor(other); await assert.rejects(save('GB',2,'4'));
+ await db.exec("RESET ROLE; UPDATE cp_market.vendor_access SET state='suspended'; SET ROLE authenticated");
+ await actor(vendor);await assert.rejects(save('GB',2,'5'));
+  await db.exec('RESET ROLE');
+  await assert.rejects(db.query("INSERT INTO cp_market.product_drafts VALUES($1,$2,'GB',5,true,1)",[product,other]), e=>e.code==='23503');
+  await assert.rejects(db.query("UPDATE public.products SET vendor_id=$1 WHERE id=$2",[other,product]), e=>e.code==='23503');
+ console.log('Embedded PostgreSQL regional draft migration, currency, ownership, revision, approval, suspension and direct-access checks passed.');
+} finally {await db.close();}

@@ -27,7 +27,7 @@ async function readNotifications() {
   if (!res?.success || !Array.isArray(res.data)) {
     throw new Error('Unable to load notifications.');
   }
-  return res.data;
+  return res;
 }
 
 export default function NotificationsPage() {
@@ -92,7 +92,7 @@ export default function NotificationsPage() {
   const clearAll = () =>
     runAction(() => clearAllNotificationsAction(affiliateId));
 
-  const notifications = records ?? [];
+  const notifications = records?.data ?? [];
 
   // Filter Logic
   const filteredNotifications = notifications.filter((item) => {
@@ -102,7 +102,7 @@ export default function NotificationsPage() {
     return true;
   });
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = records?.unreadCount ?? null;
 
   const getIcon = (type) => {
     switch (type) {
@@ -134,6 +134,7 @@ export default function NotificationsPage() {
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-2xl font-black text-slate-900 tracking-tight">Notifications</h1>
+            {records?.hasMore && <p role="status">Showing the latest 50 notifications.</p>}
             {unreadCount > 0 && (
               <span className="text-[10px] font-bold bg-purple-600 text-white px-2.5 py-0.5 rounded-full shadow-xs">
                 {unreadCount} New
@@ -186,7 +187,7 @@ export default function NotificationsPage() {
               : 'border-transparent text-slate-400 hover:text-slate-700'
           }`}
         >
-          All ({records === null ? '—' : notifications.length})
+          All ({records === null ? '—' : records.hasMore ? '50+' : notifications.length})
         </button>
 
         <button
@@ -238,7 +239,7 @@ export default function NotificationsPage() {
               </div>
               <p className="text-xs font-bold text-slate-700">No notifications found</p>
               <p className="text-[11px] text-slate-400">
-                There are no notifications matching your current filter.
+                {records.hasMore ? 'No matches in the latest 50 notifications.' : 'There are no notifications matching your current filter.'}
               </p>
             </div>
           ) : (

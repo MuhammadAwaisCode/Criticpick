@@ -1,0 +1,7 @@
+Subject: Your CRITICPICK vendor account is active
+
+Your vendor application for {{store}} has been approved and your vendor account is active.
+
+Open your vendor dashboard at {{dashboard}} and sign in with the email address you used for your application.
+
+The CRITICPICK team

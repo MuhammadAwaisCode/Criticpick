@@ -1,4 +1,5 @@
 'use client';
+import ListingReviews from '@/components/ListingReviews';
 import {useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import {createClient} from '@/lib/supabase/client';
@@ -23,5 +24,6 @@ export default function ProductPublication(){
  {product&&<section className="space-y-4 rounded-xl border p-4"><div><h2 className="text-lg font-bold">{product.title}</h2><p className="text-sm">SKU: {product.sku} · {product.currency} {product.price}</p><p className="whitespace-pre-wrap break-words text-sm">{product.description}</p></div><div className="grid gap-2 sm:grid-cols-2">{Object.entries(checks).map(([k,label])=><p key={k} className="rounded border p-2 text-sm">{label}: <strong>{detail.snapshot[k]===true?'Passed':'Requires attention'}</strong></p>)}</div><p className="text-sm">Available stock: {detail.snapshot.inventory?detail.snapshot.inventory.stock-detail.snapshot.inventory.reserved_quantity:'Not recorded'}</p>
  <div className="grid gap-3 sm:grid-cols-3">{detail.snapshot.images.map(img=><figure key={img.image_id} className="rounded border p-2"><img className="aspect-square w-full object-contain" alt={img.alt_text||'Product image'} src={`/api/admin/product-image-preview?productId=${product.id}&imageId=${img.image_id}`}/><figcaption className="text-xs">{img.is_main?'Primary · ':''}{img.valid===true?'Validated':'Requires validated upload'}</figcaption></figure>)}</div>
  <div className="flex gap-2">{product.is_approved===true?<button className={button} disabled={busy} onClick={()=>decide(false)}>Withdraw listing</button>:<button className={`${button} bg-purple-800 text-white`} disabled={busy||detail.ready!==true} onClick={()=>decide(true)}>Approve and publish</button>}<button className={button} disabled={busy} onClick={()=>run(()=>open(product.id))}>Refresh review</button></div></section>}
+ <ListingReviews/>
  </main>;
 }

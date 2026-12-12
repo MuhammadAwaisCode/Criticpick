@@ -1,15 +1,12 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Menu, LayoutDashboard, Package, LogOut, Users, ShieldCheck, Store, Boxes, ShoppingBag, Percent, Receipt, Wallet, Globe } from 'lucide-react';
 
-// Import Server Actions
-import { 
-  fetchAdminDashboardData, 
-  approveVendorAction 
-} from '@/actions/admin';
+import { fetchAdminDashboardData } from '@/actions/admin';
+import { vendorReviewPath } from '@/lib/vendor-review-queue';
 
 export default function SeaPanelPage() {
   const router = useRouter();
@@ -21,22 +18,11 @@ export default function SeaPanelPage() {
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const [busy, navigate] = useTransition();
 
   // Database State Variables
-  const [users, setUsers] = useState([]);
-  const [vendorApps, setVendorApps] = useState([]);
-  const [reviews, setReviews] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [inventory, setInventory] = useState([]);
-  const [orders, setOrders] = useState([]);
-  const [disputes, setDisputes] = useState([]);
-  const [affiliates, setAffiliates] = useState([]);
-  const [coupons, setCoupons] = useState([]);
-  const [payouts, setPayouts] = useState([]);
-  const [gateways, setGateways] = useState([]);
-  const [banners, setBanners] = useState([]);
+  const [dashboard, setDashboard] = useState({});
+  const { users, vendorApps, payouts, payoutCount, categories, affiliates } = dashboard;
   useEffect(() => {
     let active = true;
     async function load() {
@@ -44,18 +30,7 @@ export default function SeaPanelPage() {
         const data = await fetchAdminDashboardData();
         if (!active) return;
         if (!data) { router.replace('/signin/customer'); return; }
-        setUsers(data.users);
-        setVendorApps(data.vendorApps);
-        setReviews(data.reviews);
-        setCategories(data.categories);
-        setInventory(data.inventory);
-        setOrders(data.orders);
-        setDisputes(data.disputes);
-        setAffiliates(data.affiliates);
-        setCoupons(data.coupons);
-        setPayouts(data.payouts);
-        setGateways(data.gateways);
-        setBanners(data.banners);
+        setDashboard(data);
         setLoaded(true);
       } catch {
         if (active) setError('Unable to load verified admin records. Please reload.');
@@ -69,25 +44,10 @@ export default function SeaPanelPage() {
 
   const fmt = val => val == null || !Number.isFinite(Number(val)) ? 'Unavailable' : Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  const handleApproveVendor = async (id) => {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      const res = await approveVendorAction(id);
-      if (!res?.success) throw new Error(res?.error || 'Approval failed.');
-      setVendorApps(prev => prev.map(v => v.id === id ? { ...v, status: 'Approved' } : v));
-    } catch (err) {
-      setError(err.message || 'Approval failed.');
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
-  };
+  const handleApproveVendor = id => navigate(() => router.push(vendorReviewPath(id)));
 
   const filteredUsers = useMemo(() => {
-    return users.filter(u => {
+    return (users ?? []).filter(u => {
       const matchesSearch = u.name?.toLowerCase().includes(searchTerm.toLowerCase()) || u.email?.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesRole = roleFilter === 'all' || u.role === roleFilter;
       return matchesSearch && matchesRole;
@@ -125,13 +85,13 @@ export default function SeaPanelPage() {
             {[
               { id: 'dashboard', label: 'Dashboard & System Status', icon: LayoutDashboard },
               { id: 'usermgmt', label: 'User Management', icon: Users },
-              { id: 'approvals', label: 'Approvals & Reviews', icon: ShieldCheck, badge: reviews.filter(r => r.status === 'Flagged').length + vendorApps.filter(v => v.status === 'Pending').length },
+              { id: 'approvals', label: 'Approvals & Reviews', icon: ShieldCheck },
               { id: 'vendordir', label: 'Vendor Directory', icon: Store },
               { id: 'catalog', label: 'Catalog & Stock', icon: Boxes },
-              { id: 'orders', label: 'Orders & Disputes', icon: ShoppingBag, badge: disputes.filter(d => d.status === 'Open').length },
+              { id: 'orders', label: 'Orders & Disputes', icon: ShoppingBag },
               { id: 'promos', label: 'Affiliates & Promos', icon: Percent },
               { id: 'ledger', label: 'Financial Ledger', icon: Receipt },
-              { id: 'payouts', label: 'Payouts Queue', icon: Wallet, badge: payouts.filter(p => p.status === 'Pending').length },
+              { id: 'payouts', label: 'Payouts Queue', icon: Wallet },
               { id: 'settings', label: 'Global Settings & CMS', icon: Globe }
             ].map((item) => (
               <button key={item.id} aria-pressed={activeTab === item.id} type="button" onClick={() => { setActiveTab(item.id); setSubTab('default'); setNavigationOpen(false); }} className={`w-full flex items-center justify-between gap-3 p-3 rounded-lg border-l-4 transition-all ${activeTab === item.id ? 'text-white bg-slate-800 border-purple-500' : 'border-transparent hover:bg-white/10 hover:border-purple-500'}`}>
@@ -181,7 +141,7 @@ export default function SeaPanelPage() {
                       <i className="fas fa-shopping-cart text-green-300" />
                     </div>
                     <p className="text-slate-400 text-xs mb-1">Active Customers:</p>
-                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">{users.filter(u => u.role === 'customer' && u.status === 'Active').length}</h2>
+                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Unavailable</h2>
                   </div>
 
                   <div className="bg-white/90 backdrop-blur-md p-5 rounded-2xl shadow-sm border border-white">
@@ -190,7 +150,7 @@ export default function SeaPanelPage() {
                       <i className="fas fa-sync text-blue-300" />
                     </div>
                     <p className="text-slate-400 text-xs mb-1">Recorded Traders:</p>
-                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">{users.filter(u => u.role === 'trader').length}</h2>
+                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Unavailable</h2>
                   </div>
 
                   <div className="bg-white/90 backdrop-blur-md p-5 rounded-2xl shadow-sm border border-white">
@@ -199,7 +159,7 @@ export default function SeaPanelPage() {
                       <i className="fas fa-link text-purple-300" />
                     </div>
                     <p className="text-slate-400 text-xs mb-1">Recorded Affiliates:</p>
-                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">{affiliates.length}</h2>
+                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Unavailable</h2>
                   </div>
 
                   <div className="bg-white/90 backdrop-blur-md p-5 rounded-2xl shadow-sm border border-white">
@@ -208,7 +168,7 @@ export default function SeaPanelPage() {
                       <i className="fas fa-store text-orange-300" />
                     </div>
                     <p className="text-slate-400 text-xs mb-1">Approved Vendors:</p>
-                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">{vendorApps.filter(v => v.status === 'Approved').length}</h2>
+                    <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Unavailable</h2>
                   </div>
                 </div>
 
@@ -225,15 +185,7 @@ export default function SeaPanelPage() {
                           </tr>
                         </thead>
                         <tbody className="text-slate-600">
-                          {orders.slice(0, 5).map((o) => (
-                            <tr key={o.id} className="border-b last:border-0">
-                              <td className="py-3">{o.timestamp || o.created_at}</td>
-                              <td className="py-3 font-bold">{o.customerId || o.customer_id}</td>
-                              <td className="py-3">
-                                <span className="bg-green-100 text-green-600 px-2 py-0.5 rounded text-[10px] font-bold">{o.status}</span>
-                              </td>
-                            </tr>
-                          ))}
+                          <tr><td colSpan={3}>Unavailable</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -242,16 +194,9 @@ export default function SeaPanelPage() {
                   <div className="bg-white p-6 rounded-2xl shadow-sm">
                     <h3 className="font-bold text-slate-800 mb-4">Inventory Status</h3>
                     <div className="space-y-4">
-                      {inventory.slice(0, 3).map((item) => (
-                        <div key={item.id} className="flex justify-between items-center text-sm">
-                          <span className="text-slate-600">{item.name}</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${item.stock > 10 ? 'bg-green-100 text-green-600' : 'bg-orange-100 text-orange-600'}`}>
-                            {item.stock > 10 ? 'In Stock' : 'Low Stock'}
-                          </span>
-                        </div>
-                      ))}
+                      <p>Unavailable</p>
                       <div className="flex justify-between items-center text-sm border-t pt-2 mt-2">
-                        <span className="font-bold">Total SKUs: {inventory.length}</span>
+                        <span className="font-bold">Total SKUs: Unavailable</span>
                         <button type="button" onClick={() => setActiveTab('catalog')} className="text-purple-600 text-xs font-bold underline">Manage</button>
                       </div>
                     </div>
@@ -286,7 +231,7 @@ export default function SeaPanelPage() {
                       </tr>
                     </thead>
                     <tbody className="text-slate-600">
-                      {filteredUsers.map((u) => (
+                      {users == null ? <tr><td colSpan={4}>Unavailable</td></tr> : filteredUsers.length === 0 ? <tr><td colSpan={4}>No matching records.</td></tr> : filteredUsers.map((u) => (
                         <tr key={u.id} className="border-b last:border-0">
                           <td className="py-3 font-bold">{u.name}</td>
                           <td className="py-3">{u.email || 'Unavailable'}</td>
@@ -320,9 +265,9 @@ export default function SeaPanelPage() {
                         </tr>
                       </thead>
                       <tbody className="text-slate-600">
-                        {vendorApps.map((v) => (
+                        {vendorApps == null ? <tr><td colSpan={4}>Unavailable</td></tr> : vendorApps.length === 0 ? <tr><td colSpan={4}>No matching records.</td></tr> : vendorApps.map((v) => (
                           <tr key={v.id} className="border-b last:border-0">
-                            <td className="py-3 font-bold">{v.storeName || v.store_name}</td>
+                            <td className="py-3 font-bold">{v.name}</td>
                             <td className="py-3">{v.email}</td>
                             <td className="py-3"><span className="bg-orange-100 text-orange-600 px-2 py-0.5 rounded text-[10px] font-bold">{v.status}</span></td>
                             <td className="py-3 text-right">
@@ -342,11 +287,11 @@ export default function SeaPanelPage() {
             )}
 
             {activeTab === 'approvals' && subTab === 'reviews' && (
-              <div className="bg-white p-6 rounded-2xl shadow-sm text-sm text-slate-600">Recorded flagged reviews: {reviews.filter(r => r.status === 'Flagged').length}. Review moderation is not connected.</div>
+              <div className="bg-white p-6 rounded-2xl shadow-sm text-sm text-slate-600">Recorded flagged reviews: Unavailable. Review moderation is not connected.</div>
             )}
             {['catalog', 'orders', 'promos', 'ledger', 'settings', 'vendordir'].includes(activeTab) && (
               <div className="bg-white p-6 rounded-2xl shadow-sm space-y-3 text-sm text-slate-600">
-                {{catalog: `Loaded categories: ${categories.length}; inventory records: ${inventory.length}.`, orders: `Loaded orders: ${orders.length}; disputes: ${disputes.length}.`, promos: `Loaded affiliates: ${affiliates.length}; coupons: ${coupons.length}.`, ledger: `Loaded payout records: ${payouts.length}.`, settings: `Loaded gateway records: ${gateways.length}; banners: ${banners.length}.`, vendordir: `Loaded vendor records: ${vendorApps.length}.`}[activeTab]}
+                {{catalog: `Loaded categories: ${categories ?? 'Unavailable'}; inventory records: Unavailable.`, orders: `Loaded orders: Unavailable; disputes: Unavailable.`, promos: `Loaded affiliates: ${affiliates ?? 'Unavailable'}; coupons: Unavailable.`, ledger: `Loaded payout records: ${payoutCount ?? 'Unavailable'}.`, settings: `Loaded gateway records: Unavailable; banners: Unavailable.`, vendordir: `Loaded vendor records: Unavailable.`}[activeTab]}
                 <p>Management controls for this section are not connected yet.</p>
               </div>
             )}
@@ -365,7 +310,7 @@ export default function SeaPanelPage() {
                       </tr>
                     </thead>
                     <tbody className="text-slate-600">
-                      {payouts.map((p) => (
+                      {payouts == null ? <tr><td colSpan={4}>Unavailable</td></tr> : payouts.length === 0 ? <tr><td colSpan={4}>No matching records.</td></tr> : payouts.map((p) => (
                         <tr key={p.id} className="border-b last:border-0">
                           <td className="py-3 font-bold">{p.recipient}</td>
                           <td className="py-3 font-bold text-green-600">{fmt(p.amount)}</td>
