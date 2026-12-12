@@ -96,7 +96,11 @@ export default function VendorProfilePage() {
         </div>
       )}
 
-      <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">{avatar?.error || 'Profile photos use private avatar storage. Identity changes require verification.'}</p>
+      {avatar?.error && (
+  <p role="alert" className="text-xs text-red-700">
+    {avatar.error}
+  </p>
+)}
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Vendor Profile</h1>
         <p className="text-sm text-gray-500">Manage your personal details, KYC status, and security settings.</p>
@@ -160,7 +164,11 @@ export default function VendorProfilePage() {
               <User className="w-5 h-5 text-blue-600" /> Personal Information
             </h3>
 
-            <p role="status">{contacts.record?.error || 'Contact details are separate from verified identity. Legal identity changes require review.'}</p>
+            {contacts.record?.error && (
+  <p role="alert" className="text-sm text-red-700">
+    {contacts.record.error}
+  </p>
+)}
             <form onSubmit={handleProfileSubmit} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
