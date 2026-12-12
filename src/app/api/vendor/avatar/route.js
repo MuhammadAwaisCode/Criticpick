@@ -1,4 +1,4 @@
-import {createClient as createStorageClient} from '@supabase/supabase-js';
+import {getAvatarWriter} from '@/lib/avatar-writer.mjs';
 import {createClient} from '@/lib/supabase/server';
 import {getAccount,getVendorStatus} from '@/lib/permissions';
 import {normalizeProductImage,readImageBody,supportedImageType} from '@/lib/product-image-processing';
@@ -27,12 +27,7 @@ export async function POST(request) {
     let bytes;
     try { bytes=await normalizeProductImage(await readImageBody(request),type); }
     catch {return fail(400,'Invalid image dimensions, size or contents.');}
-    const token = process.env.VENDOR_AVATAR_WRITER_JWT;
-    if (!token) return fail(503,'Avatar storage writer is unavailable.');
-    // Never accept a general backend credential in place of the dedicated Storage role.
-    const claims=JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString());
-    if (claims.role!=='cp_avatar_writer') return fail(503,'Avatar writer configuration is invalid.');
-    const writer=createStorageClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,{accessToken:async()=>token});
+    const writer = await getAvatarWriter();
     const target=await session.db.rpc('cp_vendor_avatar_begin');
     if (target.error || !owned(target.data,session.id)) return fail(503,'Avatar path could not be confirmed.');
     const upload=await writer.storage.from(bucket).upload(target.data,bytes,{contentType:'image/webp',upsert:false});
