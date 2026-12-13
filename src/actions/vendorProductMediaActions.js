@@ -22,3 +22,50 @@ export async function changeDraftMedia(productId,imageId,operation){
  const {data,error}=await db.rpc('cp_vendor_change_draft_image',{p_product_id:productId,p_image_id:imageId,p_operation:operation});
  return !error&&data?.product_id===productId&&data?.image_id===imageId&&data?.operation===operation?{success:true}:fail('Change not confirmed. Refresh before retrying.');}catch{return fail('Change not confirmed. Refresh before retrying.');}
 }
+
+
+export async function reorderDraftMedia(
+  productId,
+  expected,
+  order
+) {
+  try {
+    if (
+      !isUuid(productId) ||
+      !Array.isArray(expected) ||
+      !Array.isArray(order) ||
+      expected.length < 1 ||
+      expected.length > 10 ||
+      expected.length !== order.length ||
+      !expected.every(isUuid) ||
+      !order.every(isUuid) ||
+      new Set(expected).size !== expected.length ||
+      new Set(order).size !== order.length ||
+      !order.every(id => expected.includes(id))
+    ) {
+      return fail('Invalid image ordering.');
+    }
+
+    const db = await ownedDraft(productId);
+
+    if (!db) {
+      return fail('Editable product not found.');
+    }
+
+    const {data,error} = await db.rpc(
+      'cp_reorder_draft_images',
+      {
+        p_product_id: productId,
+        p_expected: expected,
+        p_order: order
+      }
+    );
+
+    return !error && data === true
+      ? {success:true}
+      : fail('Ordering not confirmed. Refresh before retrying.');
+
+  } catch {
+    return fail('Image ordering could not be confirmed.');
+  }
+}

@@ -2,8 +2,11 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { validateProductDraft, validateProductImage, adjustImageIndex } from './draft-validation';
-import { listCatalogueCategories, saveCatalogueDraft } from '@/actions/vendorCatalogueActions';
+import { listCatalogueCategories } from '@/actions/vendorCatalogueActions';
+import { saveCompleteProduct } from '@/actions/vendorProductEngineActions';
+import {getDraftVariants,saveDraftVariants} from '@/actions/vendorVariantActions';
 import VendorStockEditor from '@/components/VendorStockEditor';
+import { CROP_MODES, renderImage, exportEditedImage } from './image-editor.mjs';
 import { useRouter } from 'next/navigation';
 import { 
   UploadCloud, X, Plus, Trash2, ArrowLeft, 
@@ -22,6 +25,9 @@ export default function AddProductPage() {
   const [uploading, setUploading] = useState(false);
   const [uploadStarted, setUploadStarted] = useState(false);
   const saveLock = useRef(false);
+  const pendingSave=useRef(null);
+  const [revision,setRevision]=useState(0);
+  const [saveUncertain,setSaveUncertain]=useState(false);
   useEffect(() => {
     let active = true;
     listCatalogueCategories().then(result => { if (active) setCategories(result); }).catch(() => { if (active) setCategories({ success: false, error: 'Could not load categories.' }); });
@@ -56,6 +62,7 @@ export default function AddProductPage() {
 
   // Variant Matrix State
   const [variants, setVariants] = useState([]);
+  const [variantRevision,setVariantRevision]=useState(0);
 
   // Editor Sliders Initial State
   const initialEditState = {
@@ -65,11 +72,51 @@ export default function AddProductPage() {
     contrast: 100,
     saturation: 100,
     flipH: false,
-    flipV: false
+    flipV: false,
+    crop: 'original'
   };
 
   const [editSettings, setEditSettings] = useState(initialEditState);
   const [feedback, setFeedback] = useState('');
+  const canvasRef = useRef(null);
+  const selectedFile = images[selectedIndex]?.file;
+  const pendingEdits = Object.keys(initialEditState).some(
+    key => editSettings[key] !== initialEditState[key]
+  );
+
+  useEffect(() => {
+    if (!selectedFile) return;
+
+    let active = true;
+
+    const timer = setTimeout(async () => {
+      try {
+        const result = await renderImage(
+          selectedFile, editSettings
+        );
+        const canvas = canvasRef.current;
+
+        if (!active || !canvas) return;
+
+        canvas.width = result.width;
+        canvas.height = result.height;
+        canvas.getContext('2d').drawImage(result,0,0);
+      } catch {
+        if (active) {
+          if (canvasRef.current) {
+            canvasRef.current.width = 1;
+            canvasRef.current.height = 1;
+          }
+          setFeedback('Image preview unavailable.');
+        }
+      }
+    },100);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  },[selectedFile,editSettings]);
   const urls = useRef(new Set());
   const variantId = useRef(0);
   useEffect(() => () => {
@@ -115,11 +162,16 @@ export default function AddProductPage() {
   };
 
   const selectImage = (index) => {
+    if (saveLock.current) return;
+    if (index !== selectedIndex && pendingEdits) {
+      setFeedback('Apply or reset pending edits first.');
+      return;
+    }
     setSelectedIndex(index);
     setEditSettings(images[index]?.preview || initialEditState);
   };
   const removeImage = (index) => {
-    if (uploadStarted || saveLock.current || !images[index]) return;
+    if (uploadStarted || saveLock.current || !images[index] || pendingEdits) return;
     releaseUrl(images[index].url);
     const next = images.filter((_, i) => i !== index);
     const selected = adjustImageIndex(selectedIndex, index, next.length);
@@ -129,19 +181,124 @@ export default function AddProductPage() {
     setEditSettings(next[selected]?.preview || initialEditState);
   };
   const handleReset = () => setEditSettings(initialEditState);
-  const applyPreview = () => {
-    if (!images[selectedIndex]) return;
-    setImages(prev => prev.map((image, i) => i === selectedIndex ? { ...image, preview: { ...editSettings } } : image));
-    setFeedback('Image preview updated locally. Only the original file is uploaded; edits are not saved.');
+  const applyPreview = async () => {
+    const image = images[selectedIndex];
+
+    if (!image || uploadStarted ||
+        saveLock.current || !pendingEdits) return;
+
+    saveLock.current = true;
+    setSaving(true);
+
+    try {
+      const file = await exportEditedImage(
+        image.file,editSettings
+      );
+
+      if (!validateProductImage(file)) {
+        throw Error('Invalid edited image');
+      }
+
+      const url = URL.createObjectURL(file);
+      urls.current.add(url);
+
+      setImages(prev => prev.map(item =>
+        item.uploadId === image.uploadId
+          ? {...item,file,url,preview:initialEditState}
+          : item
+      ));
+
+      releaseUrl(image.url);
+      setEditSettings(initialEditState);
+      setFeedback('Edits applied. Upload Private Images to save.');
+    } catch {
+      setFeedback('Image editing failed. Original retained.');
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
   };
   const addVariant = () => {
     setVariants(prev => prev.length >= 100 ? prev : [...prev, { id: ++variantId.current, dimension: '', palette: '', sku: '', stock: '' }]);
   };
   const updateVariant = (id, key, value) => setVariants(prev => prev.map(v => v.id === id ? { ...v, [key]: value } : v));
+  const saveVariantMatrix=async()=>{
+    if(
+      !savedProductId||
+      saveLock.current||
+      pendingSave.current
+    )return;
+
+    saveLock.current=true;
+    setSaving(true);
+    setFeedback('');
+
+    try{
+      const result=await saveDraftVariants(
+        savedProductId,variantRevision,variants
+      );
+
+      if(!result.success){
+        setFeedback(result.error);
+        return;
+      }
+
+      setVariants(result.variants);
+      setVariantRevision(result.revision);
+      setFeedback(
+        'Variant matrix and draft stock saved and verified.'
+      );
+
+    }catch{
+      setFeedback(
+        'Variant save not confirmed. Reload saved variants.'
+      );
+    }finally{
+      saveLock.current=false;
+      setSaving(false);
+    }
+  };
+
+  const reloadVariantMatrix=async()=>{
+    if(
+      !savedProductId||
+      saveLock.current||
+      pendingSave.current||
+      !window.confirm('Discard unsaved variant edits?')
+    )return;
+
+    saveLock.current=true;
+    setSaving(true);
+    setFeedback('');
+
+    try{
+      const result=await getDraftVariants(savedProductId);
+
+      if(!result.success){
+        setFeedback(result.error);
+        return;
+      }
+
+      setVariants(result.variants);
+      setVariantRevision(result.revision);
+      setFeedback('Saved variant matrix loaded.');
+
+    }catch{
+      setFeedback('Could not reload variants.');
+    }finally{
+      saveLock.current=false;
+      setSaving(false);
+    }
+  };
+
   const clearDraft = () => {
+    if(pendingSave.current){
+      setFeedback('Resolve pending save first.');
+      return;
+    }
     if (saveLock.current) return;
     if (uploadStarted && images.some(image => !image.registered)) { setFeedback('Finish or retry the current image batch before starting a new draft.'); return; }
-    setSavedProductId(null); setSlug(''); setUploadStarted(false);
+    setSavedProductId(null); setRevision(0); setVariantRevision(0); setSlug(''); setUploadStarted(false);
     urls.current.forEach(url => URL.revokeObjectURL(url));
     urls.current.clear();
     setTitle(''); setTaxonomy(''); setDescription(''); setCrossBorder(false);
@@ -150,18 +307,82 @@ export default function AddProductPage() {
     setImages([]); setVariants([]); setSelectedIndex(0); setPrimaryIndex(0); setEditSettings(initialEditState); setFeedback('');
   };
   const saveCoreDraft = async () => {
-    if (saveLock.current || !categories?.success) return;
-    saveLock.current = true; setSaving(true); setFeedback('');
-    try {
-      const result = await saveCatalogueDraft({ title, categoryId: taxonomy, description, price, sku, slug, productId: savedProductId });
-      if (!result.success) { setFeedback(result.error); return; }
+    if(
+      saveLock.current||
+      (!pendingSave.current&&!categories?.success)
+    )return;
+
+    saveLock.current=true;
+    setSaving(true);
+    setFeedback('');
+
+    const retrying=!!pendingSave.current;
+
+    try{
+      if(!pendingSave.current){
+        pendingSave.current={
+          requestId:crypto.randomUUID(),
+          productId:savedProductId,
+          revision,
+          title,
+          categoryId:taxonomy,
+          description,
+          price,
+          sku,
+          slug,
+          comparePrice,
+          tags:[...tags],
+          metaKeywords,
+          crossBorder,
+          weight,
+          weightUnit,
+          dimLength,
+          dimWidth,
+          dimHeight
+        };
+      }
+
+      const result=await saveCompleteProduct(
+        pendingSave.current
+      );
+
+      if(!result.success){
+        if(result.rejected&&!retrying){
+          pendingSave.current=null;
+          setSaveUncertain(false);
+        }else{
+          setSaveUncertain(true);
+        }
+
+        setFeedback(result.error);
+        return;
+      }
+
+      pendingSave.current=null;
+      setSaveUncertain(false);
       setSavedProductId(result.productId);
-      setFeedback('Core product draft saved. Product ID: ' + result.productId + '. Use Upload Private Images to save selected originals. Use the stock editor below to save inventory. Variants and other local-only fields were not saved. This product is not published.');
-    } catch { setFeedback('Save not confirmed. Contact support with the SKU before retrying creation.'); }
-    finally { saveLock.current = false; setSaving(false); }
+      setRevision(result.revision);
+
+      setFeedback(
+        'Product draft and attributes saved. Product ID: '+
+        result.productId+
+        '. Upload private images and save inventory separately. Save variants separately. Product is unpublished.'
+      );
+
+    }catch{
+      setSaveUncertain(!!pendingSave.current);
+      setFeedback('Save not confirmed. Retry pending request.');
+    }finally{
+      saveLock.current=false;
+      setSaving(false);
+    }
   };
   const uploadPrivateImages = async () => {
     if (saveLock.current || !savedProductId || !images.length || images.every(image => image.registered)) return;
+    if (pendingEdits) {
+      setFeedback('Apply or reset edits before uploading.');
+      return;
+    }
     saveLock.current = true; setUploading(true); setUploadStarted(true); setFeedback('');
     const ordered = [images[primaryIndex], ...images.filter((_, i) => i !== primaryIndex)];
     try {
@@ -176,13 +397,13 @@ export default function AddProductPage() {
         }
         setImages(prev => prev.map(item => item.uploadId === image.uploadId ? { ...item, registered: true, isMain: result.isMain } : item));
       }
-      setFeedback('All selected original images registered in private storage. Product remains unpublished.');
+      setFeedback('All selected images registered in private storage. Product remains unpublished.');
     } catch { setFeedback('Upload not confirmed. Retry the same batch without refreshing.'); }
     finally { saveLock.current = false; setUploading(false); }
   };
   const handlePublish = () => {
     const error = validateProductDraft({ title, taxonomy, description, price, comparePrice, sku, stock, weight, dimLength, dimWidth, dimHeight, variants, images });
-    setFeedback(error || 'Local preview validated. This validation did not save any changes; use Save Core Draft for the supported fields. Publishing remains unavailable.');
+    setFeedback(error || 'Local preview validated. This validation did not save any changes; use Save Product Draft for the supported fields. Publishing remains unavailable.');
   };
 
   return (
@@ -198,8 +419,25 @@ export default function AddProductPage() {
         <h1 className="text-xl font-bold text-gray-900">Product Engine</h1>
       </div>
 
-      <fieldset disabled={saving || uploading} className="max-w-5xl mx-auto space-y-6 min-w-0">
-        <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">Save Core Draft stores only title, category, description, PKR price, SKU and slug. Use Upload Private Images to store original images separately. Use the stock editor below after saving the core draft. Variants, tags, dimensions, compare price and other fields remain local previews. No product is published.</p>
+      {saveUncertain&&(
+    <div className="max-w-5xl mx-auto mb-4 border border-amber-300 rounded-lg p-3">
+      <p role="alert" className="text-sm">
+        Previous save is not confirmed. Retry before editing,
+        refreshing or creating another product.
+      </p>
+      {feedback&&<p className="text-xs mt-2">{feedback}</p>}
+      <button
+        type="button"
+        disabled={saving}
+        onClick={saveCoreDraft}
+        className="bg-purple-800 text-white px-4 py-2 rounded mt-2"
+      >
+        Retry pending save
+      </button>
+    </div>
+  )}
+  <fieldset disabled={saving || uploading || saveUncertain} className="max-w-5xl mx-auto space-y-6 min-w-0">
+        <p role="status" className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">Save Product Draft stores core information, compare price, tags, SEO keywords, cross-border request, weight and dimensions. Upload private images and save stock separately. Save variants separately. Products are not automatically published.</p>
         
         {/* 1. Core Product Information */}
         <div className="bg-white rounded-xl p-6 border border-gray-200 space-y-4">
@@ -440,7 +678,7 @@ export default function AddProductPage() {
             <p className="text-sm font-medium text-gray-700">
               Select images or <span className="text-orange-600 underline">browse</span>
             </p>
-            <span className="text-xs text-gray-400 mt-1">JPEG, PNG, WebP — up to 3 MiB each; originals are securely resized and stored privately. Preview edits are not uploaded.</span>
+            <span className="text-xs text-gray-400 mt-1">JPEG, PNG, WebP — up to 3 MiB each; originals are securely resized and stored privately. Apply edits before upload to save the edited image.</span>
             <input type="file" multiple disabled={uploadStarted} accept="image/jpeg,image/png,image/webp" onChange={handleImageUpload} className="hidden" />
           </label>
 
@@ -473,16 +711,7 @@ export default function AddProductPage() {
           {images.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 bg-slate-900 rounded-xl p-4 text-white mt-4">
               <div className="md:col-span-7 h-80 bg-slate-950 rounded-lg overflow-hidden flex items-center justify-center relative">
-                <img
-                  src={images[selectedIndex]?.url}
-                  alt="Preview"
-                  style={{
-                    filter: `brightness(${editSettings.brightness}%) contrast(${editSettings.contrast}%) saturate(${editSettings.saturation}%)`,
-                    transform: `scale(${editSettings.zoom / 100}) rotate(${editSettings.rotate}deg) scaleX(${editSettings.flipH ? -1 : 1}) scaleY(${editSettings.flipV ? -1 : 1})`,
-                    transition: 'transform 0.1s ease, filter 0.1s ease'
-                  }}
-                  className="max-h-full max-w-full object-contain"
-                />
+                <canvas ref={canvasRef} aria-label="Image preview" className="max-h-full max-w-full object-contain" />
               </div>
 
               <div className="md:col-span-5 space-y-3 text-xs flex flex-col justify-between">
@@ -498,6 +727,7 @@ export default function AddProductPage() {
                       <span className="w-20 text-gray-400">{label}</span>
                       <input
                         type="range"
+                        disabled={uploadStarted}
                         min={min}
                         max={max}
                         value={editSettings[key]}
@@ -512,24 +742,31 @@ export default function AddProductPage() {
                 <div className="grid grid-cols-4 gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setEditSettings({ ...editSettings, flipH: !editSettings.flipH })}
+                    disabled={uploadStarted} onClick={() => setEditSettings({ ...editSettings, flipH: !editSettings.flipH })}
                     className="flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-700 py-1.5 rounded text-[10px]"
                   >
                     <FlipHorizontal size={12} /> Flip H
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditSettings({ ...editSettings, flipV: !editSettings.flipV })}
+                    disabled={uploadStarted} onClick={() => setEditSettings({ ...editSettings, flipV: !editSettings.flipV })}
                     className="flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-700 py-1.5 rounded text-[10px]"
                   >
                     <FlipVertical size={12} /> Flip V
                   </button>
-                  <button type="button" onClick={() => setFeedback('Crop export is not connected yet.')} className="flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-700 py-1.5 rounded text-[10px]">
-                    <Crop size={12} /> Crop
+                  <button type="button" disabled={uploadStarted} onClick={() =>
+    setEditSettings(s => ({
+      ...s,
+      crop: CROP_MODES[
+        (CROP_MODES.indexOf(s.crop)+1)%CROP_MODES.length
+      ]
+    }))
+  } className="flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-700 py-1.5 rounded text-[10px]">
+                    <Crop size={12} /> {editSettings.crop === 'original' ? 'Crop' : editSettings.crop}
                   </button>
                   <button
                     type="button"
-                    onClick={handleReset}
+                    disabled={uploadStarted} onClick={handleReset}
                     className="flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-700 py-1.5 rounded text-[10px]"
                   >
                     <RotateCcw size={12} /> Reset
@@ -546,10 +783,10 @@ export default function AddProductPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={applyPreview}
+                    disabled={uploadStarted || !pendingEdits} onClick={applyPreview}
                     className="flex-1 bg-black text-white hover:bg-gray-900 py-1.5 rounded font-semibold flex items-center justify-center gap-1 text-[11px]"
                   >
-                    <Check size={12} /> Apply preview
+                    <Check size={12} /> Apply edits
                   </button>
                 </div>
               </div>
@@ -587,7 +824,7 @@ export default function AddProductPage() {
                 {variants.length === 0 ? (
                   <tr>
                     <td colSpan="5" className="p-6 text-center text-gray-400 italic">
-                      No variant configurations added to processing array yet.
+                      No variants configured.
                     </td>
                   </tr>
                 ) : (
@@ -607,6 +844,37 @@ export default function AddProductPage() {
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        <div className="bg-white border rounded-xl p-4 space-y-3">
+          <p className="text-sm font-semibold">
+            Save Variant Matrix
+          </p>
+
+          <p className="text-xs text-gray-600">
+            Save the product draft first, then save its variants.
+            Variant stock is not yet sellable inventory.
+          </p>
+
+          <div className="flex gap-3 flex-wrap">
+            <button
+              type="button"
+              disabled={!savedProductId||saving||uploading}
+              onClick={saveVariantMatrix}
+              className="bg-purple-800 text-white rounded-lg px-4 py-2 text-xs disabled:opacity-50"
+            >
+              Save variants
+            </button>
+
+            <button
+              type="button"
+              disabled={!savedProductId||saving||uploading}
+              onClick={reloadVariantMatrix}
+              className="border rounded-lg px-4 py-2 text-xs disabled:opacity-50"
+            >
+              Reload saved variants
+            </button>
           </div>
         </div>
 
@@ -637,7 +905,7 @@ export default function AddProductPage() {
           >
             Validate Local Preview
           </button>
-          <button type="button" onClick={saveCoreDraft} disabled={saving || !categories?.success || !categories.categories.length} className="px-5 py-2 bg-purple-800 text-white rounded-lg text-xs font-semibold disabled:opacity-50">{saving ? 'Saving…' : savedProductId ? 'Update Core Draft' : 'Save Core Draft'}</button>
+          <button type="button" onClick={saveCoreDraft} disabled={saving || !categories?.success || !categories.categories.length} className="px-5 py-2 bg-purple-800 text-white rounded-lg text-xs font-semibold disabled:opacity-50">{saving ? 'Saving…' : savedProductId ? 'Update Product Draft' : 'Save Product Draft'}</button>
         </div>
 
       </fieldset>

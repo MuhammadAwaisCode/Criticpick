@@ -1,4 +1,4 @@
-import { createClient as createServiceClient } from '@supabase/supabase-js';
+import { getProductMediaWriter } from '@/lib/product-media-writer.mjs';
 import { createHash } from 'node:crypto';
 import { createClient } from '@/lib/supabase/server';
 import { getAccount, getVendorStatus } from '@/lib/permissions.js';
@@ -34,21 +34,31 @@ export async function POST(request) {
     let bytes;
     try { bytes = await normalizeProductImage(await readImageBody(request), type); }
     catch { return fail(400, 'Invalid image: use a valid still JPEG, PNG or WebP, up to 3 MiB and 4096 pixels per side (16 MP maximum).'); }
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!serviceKey || !process.env.NEXT_PUBLIC_SUPABASE_URL) return fail(503, 'Image security service is not configured.');
-    const trusted = createServiceClient(process.env.NEXT_PUBLIC_SUPABASE_URL, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-    const storage = db.storage.from(bucket);
+    const reservation = await db.rpc('cp_reserve_product_image', {
+      p_product_id: productId.toLowerCase(),
+      p_image_id: imageId.toLowerCase()
+    });
+
+    if (reservation.error || reservation.data !== path) {
+      return fail(
+        reservation.error?.code === '42501' ? 403 : 409,
+        'Upload reservation unavailable. Check image limits or reservation expiry.'
+      );
+    }
+
+    const trusted = await getProductMediaWriter();
+    const storage = trusted.storage.from(bucket);
     if (!existing) {
       const upload = await storage.upload(path, bytes, { contentType: 'image/webp', upsert: false, cacheControl: '3600' });
       if (!upload.error && upload.data?.path !== path) return fail(503, 'Upload not confirmed. Retry the same image.');
     }
     // Verify the persisted bytes even after an uncertain upload response. Never overwrite or delete.
-    const identity = await trusted.rpc('cp_product_image_object_identity', { p_path: path });
+    const identity = await trusted.rpc('cp_media_writer_object_identity', { p_path: path });
     if (identity.error || !identity.data) return fail(503, 'Stored image identity not confirmed. Retry the same image.');
     const stored = await storage.download(path);
     if (stored.error || !stored.data || stored.data.size > MAX_IMAGE_BYTES) return fail(503, 'Private image not confirmed. Retry the same image.');
     if (!Buffer.from(await stored.data.arrayBuffer()).equals(bytes)) return fail(409, 'Stored image differs. Contact support; no overwrite performed.');
-    const receipt = await trusted.rpc('cp_record_product_image_validation', { p_path: path, p_identity: identity.data, p_sha256: createHash('sha256').update(bytes).digest('hex') });
+    const receipt = await trusted.rpc('cp_media_writer_record_validation', { p_path: path, p_identity: identity.data, p_sha256: createHash('sha256').update(bytes).digest('hex') });
     if (receipt.error || receipt.data !== true) return fail(503, 'Image validation not confirmed. Retry the same image.');
     const result = await db.rpc('register_product_image', { p_product_id: productId.toLowerCase(), p_storage_path: path, p_alt_text: null, p_sort_order: Number(order) });
     const data = result.data;
