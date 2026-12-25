@@ -1,6 +1,6 @@
 'use client';
 import TaxEvidence from '@/components/TaxEvidence';
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import { isUuid } from '@/lib/vendor-catalogue-input';
 import Link from 'next/link';
 import {createClient} from '@/lib/supabase/client';
@@ -8,19 +8,55 @@ import {documentTypes,validDocumentList} from '@/lib/vendor-document-input';
 
 const button='rounded-lg border px-3 py-2 text-sm disabled:opacity-50';
 const scanLabel={pending:'Security check pending',clean:'Security check passed',infected:'Security check flagged file',error:'Security check failed'};
-export default function VendorVerification({searchParams}){
+import { use as useRoutePromise } from 'react';
+
+export default function VendorVerification({searchParams: queryPromise}){
+  const searchParams = useRoutePromise(queryPromise);
  const selected = searchParams?.requestId;
  return <VerificationCentre key={JSON.stringify(selected) ?? 'queue'} selected={selected}/>;
 }
 function VerificationCentre({selected}){
- const [queue,setQueue]=useState(null),[detail,setDetail]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[cursor,setCursor]=useState(null),[reason,setReason]=useState({}),[correction,setCorrection]=useState('');
+ const [queue,setQueue]=useState(null),[detail,setDetail]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(true),[cursor,setCursor]=useState(null),[reason,setReason]=useState({}),[correction,setCorrection]=useState('');
  const [readiness,setReadiness]=useState(null),[slug,setSlug]=useState('');
- const lock=useRef(false),db=useRef(null);
- async function rpc(name,args){const {data,error}=await db.current.rpc(name,args);if(error)throw new Error(error.code==='42501'?'Access denied or document security check incomplete. An active superadmin MFA session is required.':error.code==='40001'?'Record changed. Refresh before reviewing.':'Operation not confirmed. Refresh and try again.');return data;}
- async function load(after=null){const data=await rpc('cp_admin_kyc_queue',{p_after:after});if(!Array.isArray(data)||data.length>50)throw new Error('Invalid queue response.');setQueue(data);setCursor(after);}
- async function open(id){setDetail(null);setReadiness(null);if(!isUuid(id))throw new Error('Invalid application reference.');const data=await rpc('cp_admin_kyc_detail',{p_request_id:id});if(!data||data.id!==id||!validDocumentList(data.documents))throw new Error('Invalid application response.');setDetail(data);setReason({});setCorrection('');setSlug(data.storeName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,100).replace(/-$/,''));const readiness=await rpc('cp_admin_kyc_activation_readiness',{p_request_id:id});if(!readiness||typeof readiness.ready!=='boolean'||!Array.isArray(readiness.blockers)||readiness.ready!==(readiness.blockers.length===0))throw new Error('Activation readiness not confirmed.');setReadiness(readiness);}
+ const lock=useRef(true),db=useRef(null);
+ const rpc=useCallback(async (name,args)=>{const {data,error}=await db.current.rpc(name,args);if(error)throw new Error(error.code==='42501'?'Access denied or document security check incomplete. An active superadmin MFA session is required.':error.code==='40001'?'Record changed. Refresh before reviewing.':'Operation not confirmed. Refresh and try again.');return data;},[]);
+
+ const load=useCallback(async (after=null,signal)=>{const data=await rpc('cp_admin_kyc_queue',{p_after:after});if(!Array.isArray(data)||data.length>50)throw new Error('Invalid queue response.');if(signal?.aborted)return;setQueue(data);setCursor(after);},[rpc]);
+ const open=useCallback(async id=>{setDetail(null);setReadiness(null);if(!isUuid(id))throw new Error('Invalid application reference.');const data=await rpc('cp_admin_kyc_detail',{p_request_id:id});if(!data||data.id!==id||!validDocumentList(data.documents))throw new Error('Invalid application response.');setDetail(data);setReason({});setCorrection('');setSlug(data.storeName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,100).replace(/-$/,''));const readiness=await rpc('cp_admin_kyc_activation_readiness',{p_request_id:id});if(!readiness||typeof readiness.ready!=='boolean'||!Array.isArray(readiness.blockers)||readiness.ready!==(readiness.blockers.length===0))throw new Error('Activation readiness not confirmed.');setReadiness(readiness);},[rpc]);
  async function run(fn){if(lock.current)return;lock.current=true;setBusy(true);setMessage('');try{await fn();}catch(e){setMessage(e instanceof Error?e.message:'Operation not confirmed.');}finally{lock.current=false;setBusy(false);}}
- useEffect(()=>{db.current=createClient();run(async()=>{await load();if(selected!==undefined)await open(selected);});},[selected]);
+ useEffect(()=>{
+  const controller=new AbortController();
+  const {signal}=controller;
+
+  async function initialize(){
+   try{
+    db.current=createClient();
+
+    await load(null,signal);
+
+    if(!signal.aborted && selected!==undefined){
+     await open(selected);
+    }
+   }catch(e){
+    if(!signal.aborted){
+     setMessage(
+      e instanceof Error
+       ? e.message
+       : 'Operation not confirmed.'
+     );
+    }
+   }finally{
+    if(!signal.aborted){
+     lock.current=false;
+     setBusy(false);
+    }
+   }
+  }
+
+  initialize();
+
+  return ()=>controller.abort();
+ },[load,open,selected]);
  async function download(doc){await run(async()=>{const path=await rpc('cp_admin_kyc_download_path',{p_request_id:detail.id,p_document_id:doc.id});if(typeof path!=='string'||!path.includes(`/${detail.id}/${doc.id}.`))throw new Error('Invalid document reference.');const {data,error}=await db.current.storage.from('vendor-docs').download(path);if(error||!data||data.size!==doc.size)throw new Error('Document download not confirmed.');const url=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=url;a.download=`${doc.type}-${doc.id}.${doc.mime==='application/pdf'?'pdf':doc.mime==='image/jpeg'?'jpg':'png'}`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('Document downloaded. Handle confidential files according to your review policy.');});}
  async function review(doc,decision){const note=decision==='rejected'?(reason[doc.id]||'').trim():null;if(decision==='rejected'&&(!note||note.length>2000)){setMessage('Enter a correction reason of 1–2000 characters.');return;}if(!window.confirm(decision==='verified'?'Confirm that you inspected this document and verified its evidence.':'Confirm that this document requires replacement.'))return;await run(async()=>{const ok=await rpc('cp_admin_kyc_review',{p_request_id:detail.id,p_document_id:doc.id,p_revision:detail.revision,p_decision:decision,p_reason:note});if(ok!==true)throw new Error('Review not confirmed.');await open(detail.id);setMessage(decision==='verified'?'Document verification recorded.':'Correction request recorded.');});}
  async function returnDraft(){const note=correction.trim();if(!note||note.length>2000){setMessage('Enter a correction reason of 1–2000 characters.');return;}if(!window.confirm('Return this application to the applicant for correction?'))return;await run(async()=>{const ok=await rpc('cp_admin_kyc_return_draft',{p_request_id:detail.id,p_revision:detail.revision,p_reason:note});if(ok!==true)throw new Error('Correction request not confirmed.');await open(detail.id);await load(cursor);setMessage('Application returned for correction.');});}

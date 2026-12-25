@@ -70,6 +70,16 @@ function ToggleSwitch({ checked, onChange }) {
 
 export default function SettingsPage() {
   const { vendorData, loading, error: vendorError } = useVendor();
+
+  return <SettingsContent
+    key={vendorData?.id ?? 'unavailable'}
+    vendorData={vendorData}
+    loading={loading}
+    vendorError={vendorError}
+  />;
+}
+
+function SettingsContent({ vendorData, loading, vendorError }) {
   const contacts = useVendorSection('profile',vendorData?.id);
   const { triggerToast } = useVendorData();
   const busy = useRef(false);
@@ -83,9 +93,18 @@ export default function SettingsPage() {
 
   const [snapshot, setSnapshot] = useState(null);
   const [storeError, setStoreError] = useState('');
+  const [snapshotSource, setSnapshotSource] = useState(vendorData);
+
+  if (snapshotSource !== vendorData) {
+    setSnapshotSource(vendorData);
+    setSnapshot(null);
+    setStoreError('');
+    setSaveStatus(null);
+    setFormState(DEFAULT_FORM_STATE);
+  }
+
   useEffect(() => {
     let active = true;
-    setSnapshot(null);
     if (vendorData) getStoreSettings().then(result => {
       if (!active) return;
       if (!result.success) { setStoreError(result.error); return; }

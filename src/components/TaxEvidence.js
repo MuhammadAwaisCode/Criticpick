@@ -11,12 +11,26 @@ function valid(r){
   /^[a-f0-9]{64}$/.test(r.sha256)&&r.path===r.vendor_id+'/'+r.id+'/'+r.sha256;
 }
 const button='border rounded px-3 py-2 text-sm disabled:opacity-50';
-export default function TaxEvidence({owner=null,country=null,revision=null,admin=false}){
+export default function TaxEvidence(props){
+ return <Panel {...props} key={JSON.stringify([props.admin,props.owner,props.country])}/>;
+}
+function Panel({owner=null,country=null,revision=null,admin=false}){
  const [db]=useState(createClient),[rows,setRows]=useState(null),[reload,setReload]=useState(0),[offset,setOffset]=useState(0);
  const [error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false),[opened,setOpened]=useState(null);
  const file=useRef(null),lock=useRef(false);
+ function resetPage(){
+  setRows(null);
+  setError('');
+  setOpened(null);
+ }
+
+ function refreshPage(){
+  resetPage();
+  setReload(v=>v+1);
+ }
+
  useEffect(()=>{
-  let current=true;setRows(null);setError('');setOpened(null);
+  let current=true;
   async function load(){
    try{
     const {data,error}=await db.rpc('cp_tax_cases_v1',{p_admin:admin,p_offset:offset});
@@ -37,7 +51,7 @@ export default function TaxEvidence({owner=null,country=null,revision=null,admin
   const receipt=await response.json();
   if(!response.ok)throw Error(receipt.error||'Submission failed.');
   if(!publicId(receipt.id)||receipt.vendor_id!==owner||receipt.jurisdiction!==country||receipt.revision!==revision||receipt.state!=='submitted')throw Error('Submission receipt did not match.');
-  file.current.value='';setStatus('Evidence submitted for administrator review.');setOffset(0);setReload(v=>v+1);
+  file.current.value='';setStatus('Evidence submitted for administrator review.');setOffset(0);refreshPage();
  }
  async function download(row){
   setOpened(null);
@@ -54,7 +68,7 @@ export default function TaxEvidence({owner=null,country=null,revision=null,admin
   const {data,error}=await db.rpc('cp_tax_decide_v1',{p_id:row.id,p_sha:row.sha256,p_decision:state,p_reason:reason});
   if(error||data?.id!==row.id||data.state!==state||data.sha256!==row.sha256||data.vendor_id!==row.vendor_id||data.revision!==row.revision||
    (state==='rejected'&&data.reason!==reason))throw Error('Decision was not confirmed. Refresh submissions.');
-  setStatus('Review recorded as '+state+'.');setOpened(null);setReload(v=>v+1);
+  setStatus('Review recorded as '+state+'.');refreshPage();
  }
  return <section className="space-y-3 border-t pt-3"><h3 className="font-bold">{admin?'Tax evidence awaiting review':'Tax evidence and decisions'}</h3>
  {!admin&&revision>0&&<div className="space-y-2"><label>Evidence for saved {country} revision {revision}<input ref={file} type="file" accept="application/pdf,image/jpeg,image/png" className="block" disabled={busy}/></label>
@@ -67,7 +81,7 @@ export default function TaxEvidence({owner=null,country=null,revision=null,admin
  <button disabled={busy||opened!==r.id} className={button} onClick={()=>run(()=>decide(r,'verified',null))}>Verify registration</button>
  <form onSubmit={e=>{e.preventDefault();const reason=String(new FormData(e.currentTarget).get('reason')).trim();run(()=>decide(r,'rejected',reason));}}>
  <label>Correction reason <input required name="reason" maxLength={500} className="border rounded"/></label> <button disabled={busy} className={button}>Reject</button></form></>}</article>)}
- <div className="flex gap-2"><button type="button" disabled={busy} className={button} onClick={()=>setReload(v=>v+1)}>Refresh submissions</button>
- {offset>0&&<button type="button" disabled={busy} onClick={()=>setOffset(offset-50)}>Previous</button>}
- {rows?.length===50&&<button type="button" disabled={busy} onClick={()=>setOffset(offset+50)}>Next</button>}</div></section>;
+ <div className="flex gap-2"><button type="button" disabled={busy} className={button} onClick={refreshPage}>Refresh submissions</button>
+ {offset>0&&<button type="button" disabled={busy} onClick={()=>{resetPage();setOffset(offset-50);}}>Previous</button>}
+ {rows?.length===50&&<button type="button" disabled={busy} onClick={()=>{resetPage();setOffset(offset+50);}}>Next</button>}</div></section>;
 }

@@ -5,7 +5,8 @@ import {isPickupDraft} from '@/lib/postex-pickup-draft.mjs';
 import {savePickupDraft} from './pickup-actions';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
-export default async function Page({searchParams}) {
+export default async function Page({searchParams: queryPromise}) {
+  const searchParams = await queryPromise;
   const db=await createClient();
   const result=await loadPostexReadiness(db,searchParams?.check==='1');
   if(result.state==='denied') return <main className="max-w-5xl mx-auto p-6"><h1 className="text-xl font-semibold">PostEx readiness</h1><p role="alert" className="mt-4">Access could not be verified. Sign in with an authorized superadmin account and complete MFA.</p></main>;

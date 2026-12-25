@@ -30,9 +30,11 @@ function ProductsInner() {
   const [moreBusy,setMoreBusy]=useState(false);
   const [moreError,setMoreError]=useState('');
   const [error, setError] = useState('');
-  const [sortBy, setSortBy]               = useState('featured');
   const [isSortOpen, setIsSortOpen]       = useState(false);
-  const [visibleCount, setVisibleCount]   = useState(PAGE_SIZE);
+  const [pagination, setPagination] = useState({
+    scope: null,
+    count: PAGE_SIZE
+  });
 
   useEffect(() => {
     let active = true;
@@ -60,13 +62,21 @@ function ProductsInner() {
   const activeCategory = urlCategory.slice(0,100) || 'All';
   const categories = [...new Set([...CATEGORY_FILTERS, ...products.map(p => p.category).filter(Boolean), activeCategory])];
 
-  useEffect(() => {
-    setSortBy(SORT_OPTIONS.some(o => o.value === urlSort) ? urlSort : 'featured');
-  }, [urlSort]);
+  const sortBy = SORT_OPTIONS.some(o => o.value === urlSort)
+    ? urlSort
+    : 'featured';
 
-  useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [urlQuery, urlCategory, sortBy]);
+  const paginationScope = JSON.stringify([
+    urlQuery, urlCategory, sortBy
+  ]);
+
+  if (pagination.scope !== paginationScope) {
+    setPagination({ scope: paginationScope, count: PAGE_SIZE });
+  }
+
+  const visibleCount = pagination.scope === paginationScope
+    ? pagination.count
+    : PAGE_SIZE;
 
   // ── 2. Filter + search + sort on dynamic products ──────────────────────
   const filteredProducts = useMemo(() => {
@@ -115,7 +125,6 @@ function ProductsInner() {
     const params = new URLSearchParams(searchParams.toString());
     if (value === 'featured') params.delete('sort'); else params.set('sort', value);
     router.push(`/products${params.size ? `?${params}` : ''}`);
-    setSortBy(value);
     setIsSortOpen(false);
   }
 
@@ -272,7 +281,11 @@ function ProductsInner() {
           <div className="flex justify-center mt-6">
             <button
               type="button"
-              onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+              onClick={() => setPagination(prev => ({
+                  scope: paginationScope,
+                  count: (prev.scope === paginationScope
+                    ? prev.count : PAGE_SIZE) + PAGE_SIZE
+                }))}
               className="bg-purple-800 text-white font-bold text-sm px-8 py-2.5 rounded-full shadow hover:opacity-90 transition"
             >
               Load More Products

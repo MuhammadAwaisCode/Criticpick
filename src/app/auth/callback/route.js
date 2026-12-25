@@ -16,7 +16,7 @@ export async function GET(request) {
   const fail = () => NextResponse.redirect(new URL('/signin?error=auth-failed', origin));
   const code = searchParams.get('code');
   if (!code) return fail();
-  const db = createClient();
+  const db = (await createClient());
   try {
     const { data, error } = await db.auth.exchangeCodeForSession(code);
     if (error) return fail();
@@ -24,8 +24,23 @@ export async function GET(request) {
     const role = requestedRole(searchParams);
     const affiliate = role === 'affiliate' || role === 'affiliater';
     if ((affiliate || role === 'vendor') && (!data?.user?.id || account?.id !== data.user.id)) throw new Error('Identity mismatch');
-    const destination = affiliate || role === 'vendor'
-      ? await verificationDestination(db, account, affiliate ? 'affiliate' : 'vendor', { authorizedDestination, isActiveCustomer, hasRole })
+    // Email confirmation alone is not affiliate login proof.
+    if (affiliate) {
+      const logout = await db.auth.signOut({
+        scope: 'local'
+      });
+
+      if (!logout || logout.error) {
+        throw new Error('Unable to close confirmation session');
+      }
+
+      return NextResponse.redirect(
+        new URL('/signin/affiliater', origin)
+      );
+    }
+
+    const destination = role === 'vendor'
+      ? await verificationDestination(db, account, 'vendor', { authorizedDestination, isActiveCustomer, hasRole })
       : await authorizedDestination(db, account, role);
     if (destination) return NextResponse.redirect(new URL(destination, origin));
   } catch { /* Deny access on errors. */ }

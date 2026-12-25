@@ -13,7 +13,7 @@ import {
 } from 'react-icons/fi';
 
 import CustomerWallet from '@/components/CustomerWallet';
-import { MILESTONES, formatAmount, mapOrder, mapWishlist, mapAddress } from '@/lib/customer-portal';
+import { formatAmount, mapOrder, mapWishlist, mapAddress } from '@/lib/customer-portal';
 
 export default function CustomerPortal() {
   const router = useRouter();
@@ -70,8 +70,6 @@ export default function CustomerPortal() {
     if (activeTab === 'orders') {
       const timer = setTimeout(() => setTimelineAnimated(true), 150);
       return () => clearTimeout(timer);
-    } else {
-      setTimelineAnimated(false);
     }
   }, [activeTab]);
 
@@ -114,13 +112,14 @@ export default function CustomerPortal() {
 
   // --- VIEW RENDERERS ---
   const renderOrders = () => {
-    const milestones = MILESTONES;
+
     if (orders === null) return <p role="alert">Unable to load orders.</p>;
     if (!orders.length) return <p className="text-center py-20 text-slate-400">No orders found.</p>;
     
     return (
       <div className="space-y-6 animate-fade-in">
         {orders.map((order) => {
+          const milestones = order.milestones;
           const fillPercent = order.currentStep ? ((order.currentStep - 1) / (milestones.length - 1)) * 100 : 0;
           return (
             <div key={order.id} className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 shadow-sm">
@@ -128,10 +127,10 @@ export default function CustomerPortal() {
                 <div>
                   <p className="font-bold text-slate-900 text-lg">{order.number} <span className="text-xs font-semibold text-slate-400 ml-1 font-normal">&middot; Placed {order.placedDate}</span></p>
                   <p className="text-sm font-medium text-slate-500 mt-0.5">{order.product}</p>
-                  <p className="text-sm font-bold text-slate-900 mt-1">{formatAmount(order.total)}</p>
+                  <p className="text-sm font-bold text-slate-900 mt-1">{formatAmount(order.total, order.currency)}</p>
                 </div>
                 <div className="text-left sm:text-right">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">International Waybill</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">{order.domestic ? 'Domestic delivery' : 'Delivery tracking'}</p>
                   {order.courierUrl ? <a href={order.courierUrl} rel="noreferrer" className="text-sm font-black text-purple-700 hover:underline inline-flex items-center gap-1 mt-0.5">
                     {order.tracking || 'Track order'} <FiExternalLink />
                   </a> : <p className="text-sm text-slate-500">{order.tracking || 'Tracking unavailable'}</p>}
@@ -175,7 +174,7 @@ export default function CustomerPortal() {
     );
   };
 
-  const renderWishlist = () => (
+  const wishlistView = (
     <div className="animate-fade-in">
       {wishlist === null ? <p role="alert">Unable to load wishlist.</p> : wishlist.length === 0 ? (
         <div className="text-center py-20 text-slate-400">
@@ -215,8 +214,7 @@ export default function CustomerPortal() {
     </div>
   );
 
-  const renderProfile = () => {
-    return (
+  const profileView = (
       <div className="space-y-8 animate-fade-in">
         <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
           <div className="flex items-center gap-3 mb-5 border-b border-slate-100 pb-4">
@@ -287,8 +285,7 @@ export default function CustomerPortal() {
           </div>
         </section>
       </div>
-    );
-  };
+  );
 
   // --- MAIN LAYOUT ---
   return (
@@ -337,6 +334,9 @@ export default function CustomerPortal() {
             <button
               key={item.id}
               onClick={() => {
+                if (item.id !== activeTab) {
+                  setTimelineAnimated(false);
+                }
                 setActiveTab(item.id);
                 setSidebarOpen(false);
               }}
@@ -428,9 +428,9 @@ export default function CustomerPortal() {
           {feedback && <p role={feedback.error ? 'alert' : 'status'} className={`mb-4 text-sm ${feedback.error ? 'text-red-600' : 'text-green-700'}`}>{feedback.message}</p>}
           {loading ? <p role="status">Loading your account...</p> : loadError ? <p role="alert" className="text-red-600">{loadError}</p> : <>
             {activeTab === 'orders' && <><Link href="/customerportal/orders" className="inline-block mb-4 text-purple-700 underline text-sm">Manage orders and cancellation requests</Link>{renderOrders()}</>}
-            {activeTab === 'wishlist' && renderWishlist()}
+            {activeTab === 'wishlist' && wishlistView}
             {activeTab === 'wallet' && <CustomerWallet />}
-            {activeTab === 'profile' && renderProfile()}
+            {activeTab === 'profile' && profileView}
           </>}
         </main>
 

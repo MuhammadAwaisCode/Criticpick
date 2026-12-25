@@ -16,7 +16,7 @@ export default function DecisionForm({ id, status, revision, actions, requestId 
     catch { setResult({ ok: false, code: 'unconfirmed' }); }
     finally { setBusy(false); }
   }
-  return <form onSubmit={submit} className="min-w-56 space-y-2">
+  return <form method="post" onSubmit={submit} className="min-w-56 space-y-2">
     <input type="hidden" name="affiliateId" value={id}/><input type="hidden" name="status" value={status}/><input type="hidden" name="revision" value={revision}/><input type="hidden" name="requestId" value={requestId}/>
     <fieldset disabled={busy || result !== null} className="space-y-2 disabled:opacity-60">
       <label className="block text-xs">Decision<select name="decision" required className="block w-full rounded border p-2" defaultValue=""><option value="" disabled>Select decision</option>{actions.map(action => <option key={action} value={action}>{action[0].toUpperCase()+action.slice(1)}</option>)}</select></label>

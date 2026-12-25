@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import { useState, useEffect, useRef } from 'react';
 import { validateProductDraft, validateProductImage, adjustImageIndex } from './draft-validation';
@@ -690,7 +691,7 @@ export default function AddProductPage() {
                   onClick={() => selectImage(idx)}
                   className={`relative w-14 h-14 rounded-lg border-2 cursor-pointer overflow-hidden flex-shrink-0 ${selectedIndex === idx ? 'border-orange-500' : 'border-gray-200'}`}
                 >
-                  <img src={img.url} alt="" className="w-full h-full object-cover" />
+                  <CritipickImage width={56} height={56} unoptimized loading="eager" src={img.url} alt="" className="w-full h-full object-cover" />
                   <button
                     type="button"
                     disabled={uploadStarted} onClick={(e) => { e.stopPropagation(); removeImage(idx); }}

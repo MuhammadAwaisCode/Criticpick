@@ -1,0 +1,10 @@
+BEGIN;
+LOCK TABLE cp_cod.quotes IN ACCESS EXCLUSIVE MODE NOWAIT;
+DO $$ BEGIN IF EXISTS(SELECT FROM cp_cod.quotes) THEN RAISE EXCEPTION 'Quote history exists'; END IF; END $$;
+DROP FUNCTION public.cp_customer_checkout_place_v1(uuid,uuid,bigint,text);
+DROP FUNCTION public.cp_customer_checkout_quote_v1(uuid,uuid,jsonb,text);
+DROP FUNCTION cp_cod.calculate(uuid,uuid,jsonb,text);
+DROP FUNCTION cp_cod.actor();
+DROP TABLE cp_cod.quotes;
+DROP SCHEMA cp_cod;
+COMMIT;

@@ -1,6 +1,18 @@
-// Staging-only application submission; this module does not grant any role.
+// Controlled application submission; this module does not grant any role.
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export function applicationEnabled(env) {
+  if (
+    env.AFFILIATE_PRODUCTION_REF ||
+    env.AFFILIATE_APPLICATION_PRODUCTION_ENABLED === 'true'
+  ) {
+    return (
+      env.AFFILIATE_APPLICATION_PRODUCTION_ENABLED === 'true' &&
+      env.AFFILIATE_PRODUCTION_REF === 'tyalwttsquvgccpxqkeo' &&
+      env.NEXT_PUBLIC_SUPABASE_URL ===
+        'https://tyalwttsquvgccpxqkeo.supabase.co'
+    );
+  }
+
   const match = typeof env.NEXT_PUBLIC_SUPABASE_URL === 'string' && /^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/.exec(env.NEXT_PUBLIC_SUPABASE_URL);
   return env.AFFILIATE_APPLICATION_STAGING_ENABLED === 'true' && !!match &&
     match[1] !== 'tyalwttsquvgccpxqkeo' && match[1] === env.AFFILIATE_APPLICATION_STAGING_REF;

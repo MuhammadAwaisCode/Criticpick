@@ -13,18 +13,35 @@ function records(data,owner){
  return data.drafts;
 }
 export default function TaxDrafts({owner}){
+  return <TaxDraftContent key={owner ?? 'unavailable'} owner={owner}/>;
+}
+
+function TaxDraftContent({owner}){
  const [client]=useState(createClient),[rows,setRows]=useState(null),[country,setCountry]=useState('PK'),[number,setNumber]=useState(''),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[status,setStatus]=useState(''),[reload,setReload]=useState(0),lock=useRef(false);
  const row=rows?.find(r=>r.jurisdiction===country);
  useEffect(()=>{
-  let current=true; setRows(null);setError('');
+  let current=true;
   client.rpc('cp_tax_drafts_v1').then(({data,error})=>{
    if(!current)return;
    try{if(error)throw Error();setRows(records(data,owner));}catch{setError('Tax drafts are unavailable.');}
   },()=>{if(current)setError('Tax drafts are unavailable.');});
   return ()=>{current=false;};
  },[client,owner,reload]);
- useEffect(()=>{setNumber(row?.registration_number||'');},[row,country]);
+ const [numberSource,setNumberSource]=useState({row,country});
+
+ if(numberSource.row!==row||numberSource.country!==country){
+  setNumberSource({row,country});
+  setNumber(row?.registration_number||'');
+ }
+
+ function reloadDrafts(){
+  if(lock.current)return;
+  setRows(null);
+  setError('');
+  setStatus('');
+  setReload(x=>x+1);
+ }
  async function save(){
   if(lock.current||!rows)return;setStatus('');setError('');
   const value=number.trim();
@@ -44,6 +61,6 @@ export default function TaxDrafts({owner}){
  <label className="block">Jurisdiction<select disabled={busy||!rows} className="block w-full border rounded p-2" value={country} onChange={e=>{setCountry(e.target.value);setStatus('');}}>{jurisdictions.map(c=><option key={c} value={c}>{countries.of(c)}</option>)}</select></label>
  <label className="block">Registration number<input disabled={busy||!rows} type="text" autoComplete="off" maxLength={64} className="block w-full border rounded p-2" value={number} onChange={e=>setNumber(e.target.value)}/></label>
  <button type="button" className="border rounded p-2" disabled={busy||!rows} onClick={save}>Save tax draft</button>
- <button type="button" className="ml-2 underline" disabled={busy} onClick={()=>{setStatus('');setReload(x=>x+1);}}>Reload drafts</button>
+ <button type="button" className="ml-2 underline" disabled={busy} onClick={reloadDrafts}>Reload drafts</button>
  {!rows&&!error&&<p>Loading tax drafts…</p>}{error&&<p role="alert">{error}</p>}{status&&<p role="status">{status}</p>}<TaxEvidence key={country} owner={owner} country={country} revision={row?.revision}/></section>;
 }

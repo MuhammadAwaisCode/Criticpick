@@ -1,10 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { createClient } from '@/lib/supabase/client';
-import * as permissions from '@/lib/permissions.js';
-import { verificationDestination } from '@/lib/email-verification';
+import {
+  requestAffiliateEmailOtp,
+  confirmAffiliateEmailOtp,
+  clearAffiliateLoginSession
+} from '@/actions/affiliateNativeAuthActions';
 import {
   User,
   Mail,
@@ -18,7 +20,21 @@ import {
 } from 'lucide-react';
 
 export default function AffiliaterSignIn() {
-  const supabase = createClient();
+  const busy = useRef(false);
+  const [otpStage, setOtpStage] = useState(false);
+  const [sessionConflict, setSessionConflict] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+
+    const timer = setTimeout(() => {
+      setCooldown(value => Math.max(0, value - 1));
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [cooldown]);
 
   // State variables
   const [formValues, setFormValues] = useState({ identifier: '', password: '' });
@@ -48,40 +64,129 @@ export default function AffiliaterSignIn() {
     return Object.keys(nextErrors).length === 0;
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (isSubmitting || !validate()) return;
+  async function runAuth(operation) {
+    if (busy.current) return;
+
+    busy.current = true;
     setIsSubmitting(true);
     setAuthError('');
-    let authenticated = false;
+
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: formValues.identifier.trim(), password: formValues.password
-      });
-      if (error || !data?.user) {
-        setAuthError('Invalid login credentials or email not confirmed.');
-        return;
-      }
-      authenticated = true;
-      const account = await permissions.getAccount(supabase);
-      const destination = account?.id === data.user.id
-        ? await verificationDestination(supabase, account, 'affiliate', permissions) : null;
-      if (!destination) {
-        const { error: logoutError } = await supabase.auth.signOut({ scope: 'local' });
-        if (logoutError) throw new Error();
-        authenticated = false;
-        setAuthError('Affiliate access is unavailable. Your account must be approved by an administrator.');
-        return;
-      }
-      window.location.replace(destination);
+      await operation();
     } catch {
-      if (authenticated) {
-        try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* server guard remains authoritative */ }
-      }
-      setAuthError('Unable to verify affiliate access. Please try again or contact support.');
+      setAuthError(
+        'Unable to complete verification. Please try again.'
+      );
     } finally {
+      busy.current = false;
       setIsSubmitting(false);
     }
+  }
+
+  async function sendCode() {
+    const result = await requestAffiliateEmailOtp(
+      formValues.identifier.trim(),
+      formValues.password
+    );
+
+    if (result?.ok !== true) {
+      setSessionConflict(
+        result?.reason === 'session_unavailable'
+      );
+      setAuthError(
+        'Unable to request a verification code. Check your credentials or try again later.'
+      );
+      return;
+    }
+
+    setSessionConflict(false);
+    setOtpStage(true);
+    setShowPassword(false);
+    setOtp('');
+    setCooldown(60);
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    if (busy.current || !validate()) return;
+
+    if (otpStage && !/^[0-9]{6,10}$/.test(otp)) {
+      setAuthError('Enter a valid email verification code.');
+      return;
+    }
+
+    await runAuth(async () => {
+      if (!otpStage) {
+        await sendCode();
+        return;
+      }
+
+      const result = await confirmAffiliateEmailOtp(
+        formValues.identifier.trim(),
+        formValues.password,
+        otp
+      );
+
+      if (
+        result?.ok !== true ||
+        ![
+          '/affiliate-application',
+          '/affiliaterdashboard'
+        ].includes(result.destination)
+      ) {
+        setAuthError(
+          'Verification failed or access is unavailable. Check the code and try again.'
+        );
+        return;
+      }
+
+      setOtp('');
+      setFormValues({ identifier: '', password: '' });
+      window.location.replace(result.destination);
+    });
+  }
+
+  async function handleResend() {
+    if (!otpStage || cooldown > 0 || busy.current) {
+      return;
+    }
+
+    await runAuth(sendCode);
+  }
+
+  async function handleClearSession() {
+    await runAuth(async () => {
+      const result = await clearAffiliateLoginSession();
+
+      if (result?.ok !== true) {
+        setAuthError('Unable to sign out. Please try again.');
+        return;
+      }
+
+      setSessionConflict(false);
+      setOtpStage(false);
+      setOtp('');
+      setCooldown(0);
+      setFormValues(previous => ({
+        ...previous,
+        password: ''
+      }));
+    });
+  }
+
+  function restartLogin() {
+    if (busy.current) return;
+
+    setOtpStage(false);
+    setOtp('');
+    setCooldown(0);
+    setAuthError('');
+    setErrors({});
+    setFormValues(previous => ({
+      ...previous,
+      password: ''
+    }));
   }
 
   function handleGoogleSignIn() {
@@ -119,6 +224,23 @@ export default function AffiliaterSignIn() {
           </div>
         )}
 
+        {sessionConflict && (
+          <div className="mb-3 text-xs text-purple-900">
+            <p className="mb-2">
+              An existing session may be preventing login.
+              Sign out before starting a new login.
+            </p>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleClearSession}
+              className="font-semibold text-purple-700 hover:underline disabled:opacity-50"
+            >
+              Sign out of current session
+            </button>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} noValidate>
           
           {/* Email / Username Input */}
@@ -135,7 +257,7 @@ export default function AffiliaterSignIn() {
                 value={formValues.identifier}
                 onChange={(e) => handleFieldChange('identifier', e.target.value)}
                 placeholder="email@domain.com"
-                disabled={isSubmitting}
+                disabled={isSubmitting || otpStage}
                 className={`w-full pl-9 pr-3 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.identifier ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
                 }`}
@@ -162,7 +284,7 @@ export default function AffiliaterSignIn() {
                 value={formValues.password}
                 onChange={(e) => handleFieldChange('password', e.target.value)}
                 placeholder="••••••••"
-                disabled={isSubmitting}
+                disabled={isSubmitting || otpStage}
                 className={`w-full pl-9 pr-9 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.password ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
                 }`}
@@ -170,6 +292,7 @@ export default function AffiliaterSignIn() {
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
+                disabled={isSubmitting || otpStage}
                 className="absolute inset-y-0 right-0 pr-3 flex items-center text-purple-400 hover:text-purple-700 transition"
               >
                 {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -193,6 +316,65 @@ export default function AffiliaterSignIn() {
             <Link href="/verify-email/affiliate" className="block text-xs font-semibold text-purple-700 hover:underline">Verify email</Link>
           </div>
 
+          {otpStage && (
+            <div className="mb-4">
+              <p
+                role="status"
+                className="text-xs text-purple-700 mb-2"
+              >
+                Verification code requested.
+                Check your email inbox.
+              </p>
+
+              <label
+                htmlFor="affiliate-login-otp"
+                className="block text-xs font-semibold text-purple-900 mb-1"
+              >
+                Email Verification Code
+              </label>
+
+              <input
+                id="affiliate-login-otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={10}
+                value={otp}
+                disabled={isSubmitting}
+                onChange={(event) => {
+                  setOtp(
+                    event.target.value.replace(/[^0-9]/g, '')
+                  );
+                  setAuthError('');
+                }}
+                placeholder="Enter verification code"
+                className="w-full px-3 py-2 text-xs sm:text-sm border border-purple-200 rounded-lg text-purple-950 focus:outline-none focus:border-purple-600 disabled:bg-gray-50"
+              />
+
+              <div className="mt-2 flex justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={restartLogin}
+                  disabled={isSubmitting}
+                  className="text-xs font-semibold text-purple-700 hover:underline disabled:opacity-50"
+                >
+                  Change login details
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResend}
+                  disabled={isSubmitting || cooldown > 0}
+                  className="text-xs font-semibold text-purple-700 hover:underline disabled:opacity-50"
+                >
+                  {cooldown > 0
+                    ? `Resend in ${cooldown}s`
+                    : 'Resend code'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Submit */}
           <button
             type="submit"
@@ -207,7 +389,11 @@ export default function AffiliaterSignIn() {
             ) : (
               <>
                 <LogIn className="w-3.5 h-3.5" />
-                <span>Login to Portal</span>
+                <span>
+                  {otpStage
+                    ? 'Verify & Login'
+                    : 'Login to Portal'}
+                </span>
               </>
             )}
           </button>

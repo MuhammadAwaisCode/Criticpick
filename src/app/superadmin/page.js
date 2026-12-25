@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { LayoutDashboard, ShieldCheck, Truck, Wallet } from 'lucide-react';
-import React, { useState, useEffect, useTransition } from 'react';
+import React, { useState, useEffect, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { vendorReviewPath } from '@/lib/vendor-review-queue';
 import { fetchSuperAdminOverview } from '@/actions/admin';
@@ -16,6 +16,7 @@ export default function SuperAdminDashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modFilter, setModFilter] = useState('all');
   const [toasts, setToasts] = useState([]);
+  const toastSequence = useRef(0);
 
   const [applications, setApplications] = useState([]);
   const [ledgerRows, setLedgerRows] = useState([]);
@@ -66,7 +67,7 @@ export default function SuperAdminDashboard() {
   };
 
   const triggerToast = (message, type = 'success') => {
-    const id = Date.now();
+    const id = ++toastSequence.current;
     setToasts((prev) => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));

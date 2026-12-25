@@ -8,7 +8,7 @@ export default function InventoryMatrixPage() {
   const [search, setSearch] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const [next, setNext] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
   const [history, setHistory] = useState(null);
@@ -25,7 +25,42 @@ export default function InventoryMatrixPage() {
     } catch { if (id === request.current) { setProducts(null); setNext(null); setError('Inventory could not be loaded.'); } }
     finally { if (id === request.current) setBusy(false); }
   }
-  useEffect(() => { load(); return () => { request.current++; historyRequest.current++; }; }, []);
+  useEffect(() => {
+    const id = ++request.current;
+
+    async function initialize() {
+      try {
+        const r = await listVendorInventory(null, '');
+        if (id !== request.current) return;
+
+        if (!r.success) {
+          setProducts(null);
+          setNext(null);
+          setError(r.error);
+          return;
+        }
+
+        setProducts(r.products);
+        setNext(r.next);
+        setActiveSearch('');
+      } catch {
+        if (id === request.current) {
+          setProducts(null);
+          setNext(null);
+          setError('Inventory could not be loaded.');
+        }
+      } finally {
+        if (id === request.current) setBusy(false);
+      }
+    }
+
+    initialize();
+
+    return () => {
+      request.current += 1;
+      historyRequest.current += 1;
+    };
+  }, []);
   async function logs(productId) {
     const id = ++historyRequest.current; setHistory({ loading: true });
     try { const result = await listVendorStockHistory(productId); if (id === historyRequest.current) setHistory(result); }

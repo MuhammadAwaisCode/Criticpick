@@ -3,6 +3,11 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import policy from '../src/lib/mlmLogic.js';
+import { normalizePublicPage } from '../src/lib/public-catalogue-data.js';
+import {
+  hasVerifiedAffiliateSession
+} from '../src/services/affiliate/native-session.mjs';
+import { buildMasterReferralLink } from '../src/services/affiliate/master-referral.mjs';
 
 test('documented direct sale rates require an identified CEO rank', () => {
   for (const [rank, cod, prepaid] of [
@@ -21,11 +26,31 @@ test('only an absent referral window uses the original default', () => {
 
 // Run the actual actions with local adapters. No Next.js runtime or network.
 const source = await readFile(new URL('../src/actions/affiliateActions.js', import.meta.url), 'utf8');
-function actions(client, catalogue = {}) {
+function actions(
+  client,
+  catalogue = {},
+  sessionProof = { data: true, error: null },
+  siteUrl = 'https://store.example',
+  storefront = async () => ({ success: false })
+) {
+  const scopedClient = {
+    ...client,
+
+    async rpc(name, args) {
+      if (name === 'cp_affiliate_session_verified_v1') {
+        assert.equal(args, undefined);
+        return sessionProof;
+      }
+
+      assert.equal(typeof client.rpc, 'function');
+
+      return client.rpc(name, args);
+    }
+  };
   const body = source.replace(/^import .*;$/gm, '').replace(/^export async function/gm, 'async function');
-  return Function('createClient', 'getApprovedAffiliate', 'fetchPublicProduct', 'referralAttributionDays', 'process',
-    body + '\nreturn {fetchAffiliateDashboardData, fetchAnalyticsData, createAffiliateLink, fetchAffiliateLinks, fetchDirectReferrals, fetchReferralTree, fetchCommissionsLog, fetchPayoutHistory, requestPayout};')(
-    async () => client, async () => ({ id: 'owner' }), async () => catalogue, policy.referralAttributionDays, { env: { NEXT_PUBLIC_SITE_URL: 'https://store.example' } });
+  return Function('createClient', 'hasVerifiedAffiliateSession', 'getApprovedAffiliate', 'fetchPublicProduct', 'fetchPublicStorefront', 'referralAttributionDays', 'buildMasterReferralLink', 'process',
+    body + '\nreturn {fetchProducts, fetchAffiliateMasterReferralLink, fetchAffiliateDashboardData, fetchAnalyticsData, createAffiliateLink, fetchAffiliateLinks, fetchDirectReferrals, fetchReferralTree, fetchCommissionsLog, fetchPayoutHistory, requestPayout};')(
+    async () => scopedClient, hasVerifiedAffiliateSession, async () => ({ id: 'owner' }), async () => catalogue, storefront, policy.referralAttributionDays, buildMasterReferralLink, { env: { NEXT_PUBLIC_SITE_URL: siteUrl } });
 }
 
 test('analytics rejects foreign ownership and avoids reporting a truncated click total', async () => {
@@ -119,6 +144,117 @@ function route(rpc, options = {}) {
     options.backend || (() => assert.fail('unexpected tracking backend')), randomBytes, createHash,
     {env: options.env || {}});
 }
+
+test('production referral tracking requires approved activation and preserves secure cookie handling', async () => {
+  const productionEnv = {
+    NEXT_PUBLIC_SUPABASE_URL: 'https://tyalwttsquvgccpxqkeo.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'synthetic-test-key',
+    AFFILIATE_TRACKING_ENABLED: 'true',
+    AFFILIATE_ATTRIBUTION_DAYS: '365'
+  };
+
+  const request = {
+    method: 'GET',
+    headers: new Headers({
+      'sec-fetch-mode': 'navigate',
+      'sec-fetch-dest': 'document',
+      'sec-fetch-user': '?1'
+    }),
+    cookies: { get() { return undefined; } }
+  };
+
+  let calls = 0;
+  let savedHash;
+
+  function backend(url, key) {
+    calls++;
+    assert.equal(url, productionEnv.NEXT_PUBLIC_SUPABASE_URL);
+    assert.equal(key, productionEnv.SUPABASE_SERVICE_ROLE_KEY);
+
+    return {
+      async rpc(name, args) {
+        assert.equal(name, 'cp_record_affiliate_visit_v2');
+        assert.equal(args.p_slug, slug);
+        assert.equal(args.p_product_id, productId);
+        assert.equal(args.p_previous_hash, null);
+        assert.equal(args.p_actor, null);
+        assert.match(args.p_new_hash, /^[a-f0-9]{64}$/);
+
+        savedHash = args.p_new_hash;
+
+        const created = Date.now() - 1000;
+
+        return {
+          error: null,
+          data: {
+            token: 'new',
+            slug,
+            product_id: productId,
+            link_created_at: new Date(created).toISOString(),
+            expires_at: new Date(
+              created + 365 * 86400000
+            ).toISOString()
+          }
+        };
+      }
+    };
+  }
+
+  const resolver = async () => ({
+    data: productId,
+    error: null
+  });
+
+  for (const changes of [
+    { AFFILIATE_TRACKING_ENABLED: undefined },
+    { AFFILIATE_TRACKING_ENABLED: 'false' },
+    { SUPABASE_SERVICE_ROLE_KEY: undefined },
+    { AFFILIATE_ATTRIBUTION_DAYS: '90' },
+    { NEXT_PUBLIC_SUPABASE_URL: 'https://abcdefghijklmnopqrst.supabase.co' }
+  ]) {
+    const get = route(resolver, {
+      env: {...productionEnv, ...changes},
+      backend
+    });
+
+    const response = await get(request, {
+      params: {slug}
+    });
+
+    assert.equal(response.savedCookies.length, 0);
+  }
+
+  assert.equal(calls, 0);
+
+  const get = route(resolver, {
+    env: productionEnv,
+    backend
+  });
+
+  const response = await get(request, {
+    params: {slug}
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(response.status, 302);
+  assert.equal(response.savedCookies.length, 1);
+
+  const [name, token, options] = response.savedCookies[0];
+
+  assert.equal(name, '__Host-cp-referral');
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.equal(
+    createHash('sha256').update(token, 'ascii').digest('hex'),
+    savedHash
+  );
+
+  assert.equal(options.httpOnly, true);
+  assert.equal(options.secure, true);
+  assert.equal(options.sameSite, 'lax');
+  assert.equal(options.path, '/');
+  assert(options.maxAge > 0);
+  assert(options.maxAge <= 365 * 86400);
+});
 
 test('public resolver accepts only matching product UUID and does not write', async () => {
   for (const result of [{ data: productId }, { data: 'https://evil.example' }, { data: requestId }, { data: null }, { data: productId, error: {} }]) {
@@ -297,17 +433,154 @@ test('dashboard history reads only owned bounded records and strips extraneous f
   }
 });
 
-test('direct partner query uses real schema, rejects foreign or cyclic rows and preserves read errors', async () => {
-  const row = {id:'partner',parent_id:'owner',full_name:'Partner',rank:'Silver',created_at:'2026-01-01',email:'private'};
-  function client(data,error) { return {from(table) {
-    assert.equal(table,'affiliates');
-    return {select(fields) { assert.equal(fields,'id, full_name, rank, created_at, parent_id'); return {eq(field,id) {assert.equal(field,'parent_id');assert.equal(id,'owner');return {order(){return {data,error};}};}}; }};
-  }}; }
-  const api=actions(client([row]));
-  assert.deepEqual(await api.fetchDirectReferrals('owner'),[{id:'partner',full_name:'Partner',rank:'Silver',created_at:'2026-01-01'}]);
-  await assert.rejects(api.fetchDirectReferrals('foreign'),/Unauthorized/);
-  for (const rows of [[{...row,parent_id:'foreign'}],[{...row,id:'owner'}],[row,row]]) await assert.rejects(actions(client(rows)).fetchDirectReferrals(),/Unable to load/);
-  await assert.rejects(actions(client(null,{message:'schema error'})).fetchDirectReferrals(),/Unable to load/);
+test('direct referrals use session-bound RPCs and expose only approved fields', async () => {
+  const row = {
+    id: '00000000-0000-4000-8000-000000000001',
+    parent_id: 'owner',
+    full_name: 'Partner',
+    rank: 'Silver',
+    created_at: '2026-01-01',
+    email: 'private'
+  };
+
+  const calls = [];
+
+  function client(rows, count = rows.length) {
+    return {
+      from() {
+        throw new Error('Direct table access forbidden');
+      },
+      rpc(name, args) {
+        calls.push({ name, args });
+
+        if (name === 'cp_affiliate_direct_count_v1') {
+          assert.equal(args, undefined);
+          return { data: count, error: null };
+        }
+
+        assert.equal(name, 'cp_affiliate_direct_list_v1');
+        assert.deepEqual(args, { p_after: null });
+
+        return { data: rows, error: null };
+      }
+    };
+  }
+
+  const api = actions(client([row]));
+
+  assert.deepEqual(
+    await api.fetchDirectReferrals('owner'),
+    [{
+      id: row.id,
+      full_name: row.full_name,
+      rank: row.rank,
+      created_at: row.created_at
+    }]
+  );
+
+  assert.deepEqual(calls, [
+    {
+      name: 'cp_affiliate_direct_count_v1',
+      args: undefined
+    },
+    {
+      name: 'cp_affiliate_direct_list_v1',
+      args: { p_after: null }
+    }
+  ]);
+
+  await assert.rejects(
+    api.fetchDirectReferrals('foreign'),
+    /Unauthorized/
+  );
+
+  assert.equal(calls.length, 2);
+
+  assert.deepEqual(
+    await actions(client([])).fetchDirectReferrals(),
+    []
+  );
+
+  for (const rows of [
+    [{ ...row, parent_id: 'foreign' }],
+    [{ ...row, id: 'owner' }],
+    [row, row],
+    [null]
+  ]) {
+    await assert.rejects(
+      actions(client(rows)).fetchDirectReferrals()
+    );
+  }
+
+  await assert.rejects(
+    actions(client([row], 2)).fetchDirectReferrals(),
+    /Incomplete direct referral records/
+  );
+
+  await assert.rejects(
+    actions(client([row], 0)).fetchDirectReferrals(),
+    /Direct referral count changed/
+  );
+
+  await assert.rejects(
+    actions(client([row], null)).fetchDirectReferrals(),
+    /Unable to verify direct referral count/
+  );
+
+  await assert.rejects(
+    actions({
+      rpc(name) {
+        return name === 'cp_affiliate_direct_count_v1'
+          ? { data: 1, error: null }
+          : { data: null, error: { message: 'Denied' } };
+      }
+    }).fetchDirectReferrals(),
+    /Unable to load direct referrals/
+  );
+});
+
+test('direct referrals paginate without losing or duplicating records', async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    id: '00000000-0000-4000-8000-' +
+      String(index + 1).padStart(12, '0'),
+    parent_id: 'owner',
+    full_name: 'Partner ' + (index + 1),
+    rank: 'Starter',
+    created_at: '2026-01-01'
+  }));
+
+  function client(repeat = false) {
+    return {
+      rpc(name, args) {
+        if (name === 'cp_affiliate_direct_count_v1') {
+          return { data: rows.length, error: null };
+        }
+
+        assert.equal(name, 'cp_affiliate_direct_list_v1');
+
+        if (args.p_after === null) {
+          return { data: rows.slice(0, 100), error: null };
+        }
+
+        assert.equal(args.p_after, rows[99].id);
+
+        return {
+          data: repeat ? [rows[99]] : rows.slice(100),
+          error: null
+        };
+      }
+    };
+  }
+
+  const result = await actions(client()).fetchDirectReferrals();
+
+  assert.equal(result.length, 101);
+  assert.equal(new Set(result.map(row => row.id)).size, 101);
+
+  await assert.rejects(
+    actions(client(true)).fetchDirectReferrals(),
+    /Invalid direct referral record/
+  );
 });
 
 test('canonical link expiry is fixed from creation; legacy or invalid dates are unverified', async () => {
@@ -327,21 +600,465 @@ test('analytics rejects rows outside the approved affiliate even when count matc
 });
 
 test('dashboard reads recorded rank and history without inferring financial or monthly eligibility', async () => {
-  const db={from(table){
+  const calls = [];
+
+  const db={
+    async rpc(name, args) {
+      calls.push({name, args});
+      return {data:2,error:null};
+    },
+    from(table){
     if(table==='commissions') return historyClient(table,[{id:'c',affiliate_id:'owner',status:'Cleared',amount:'50.00'}],5).from(table);
     if(table==='affiliate_links') return {select(){return {eq(){return {data:[],count:0};}};}};
     assert.equal(table,'affiliates');
-    return {select(fields,options){return {eq(field,id){assert.equal(id,'owner');return options?.head ? {count:2} : {single(){return {data:{id:'owner',rank:'Gold'}};}};}};}};
+    return {select(fields,options){return {eq(field,id){assert.equal(id,'owner');assert.equal(options?.head,undefined);assert.equal(field,'id');return {single(){return {data:{id:'owner',rank:'Gold',referral_code:'ABC123'}};}};}};}};
   }};
-  const result=await actions(db).fetchAffiliateDashboardData('owner');
+  const result=await actions(db, {}, undefined, 'https://shop.criticpick.pk').fetchAffiliateDashboardData('owner');
   assert.equal(result.profile.rank,'Gold');
   assert.equal(result.directReferralsCount,2);
+
+  assert.deepEqual(calls, [{
+    name: 'cp_affiliate_direct_count_v1',
+    args: undefined
+  }]);
+
+  for (const [response, expected] of [
+    [{data:0,error:null}, 0],
+    [{data:1,error:null}, 1],
+    [{data:null,error:null}, null],
+    [{data:-1,error:null}, null],
+    [{data:1.5,error:null}, null],
+    [{data:'1',error:null}, null],
+    [{data:true,error:null}, null],
+    [{data:2,error:{message:'Denied'}}, null],
+    [{data:2}, null],
+    [{data:Number.MAX_SAFE_INTEGER + 1,error:null}, null]
+  ]) {
+    const mock = {
+      ...db,
+      async rpc() {
+        return response;
+      }
+    };
+
+    const dashboard = await actions(mock)
+      .fetchAffiliateDashboardData('owner');
+
+    assert.equal(dashboard.directReferralsCount, expected);
+    assert.equal(dashboard.profile.rank, 'Gold');
+  }
+
+  const unavailable = await actions({
+    ...db,
+    async rpc() {
+      throw new Error('RPC unavailable');
+    }
+  }).fetchAffiliateDashboardData('owner');
+
+  assert.equal(unavailable.directReferralsCount, null);
+  assert.equal(unavailable.profile.rank, 'Gold');
   assert.equal(result.commissions[0].status,'Cleared');
-  for(const field of ['activeDirectCount','availableBalance','totalEarnings','masterReferralLink']) assert.equal(result[field],undefined);
+  assert.equal(result.masterReferralLink, 'https://shop.criticpick.pk/signup/affiliater?ref=ABC123');
+  assert.equal(result.profile.referral_code, undefined);
+  const untrusted = await actions(db).fetchAffiliateDashboardData('owner');
+  assert.equal(untrusted.masterReferralLink, null);
+  for(const field of ['activeDirectCount','availableBalance','totalEarnings']) assert.equal(result[field],undefined);
 });
 
 test('payout requests remain disabled without any database write', async () => {
   const result=await actions({}).requestPayout('owner',1000,'bank',{});
   assert.equal(result.success,false);
   assert.match(result.error,/unavailable/);
+});
+
+
+test('unverified affiliate sessions cannot access protected actions',
+  async () => {
+    for (const proof of [
+      { data: false },
+      { data: null },
+      { data: 'true' },
+      { data: true, error: { code: '42501' } }
+    ]) {
+      let queries = 0;
+      let writes = 0;
+
+      const db = {
+        from() {
+          queries++;
+          throw new Error('Unexpected database read');
+        },
+
+        rpc() {
+          writes++;
+          throw new Error('Unexpected database RPC');
+        }
+      };
+
+      const api = actions(db, {
+        success: true,
+        product: { id: productId }
+      }, proof);
+
+      assert.equal(
+        await api.fetchAffiliateDashboardData('owner'),
+        null
+      );
+
+      assert.equal(
+        await api.fetchAnalyticsData('owner'),
+        null
+      );
+
+      await assert.rejects(
+        api.fetchAffiliateLinks('owner'),
+        /Unauthorized/
+      );
+
+      const created = await api.createAffiliateLink(
+        'owner',
+        productId
+      );
+
+      assert.equal(created.success, false);
+
+      assert.equal(queries, 0);
+      assert.equal(writes, 0);
+    }
+  }
+);
+
+
+test('sponsor invitation reads only the verified affiliate', async () => {
+  const origin = 'https://shop.criticpick.pk';
+  let reads = 0;
+
+  function client(response) {
+    return {
+      from(table) {
+        reads++;
+        assert.equal(table, 'affiliates');
+
+        return {
+          select(fields) {
+            assert.equal(fields, 'id, referral_code');
+
+            return {
+              eq(field, id) {
+                assert.equal(field, 'id');
+                assert.equal(id, 'owner');
+
+                return {
+                  single() {
+                    return response;
+                  }
+                };
+              }
+            };
+          }
+        };
+      }
+    };
+  }
+
+  const valid = {
+    data: { id: 'owner', referral_code: 'ABC123' },
+    error: null
+  };
+
+  const api = actions(client(valid), {}, undefined, origin);
+
+  assert.equal(
+    await api.fetchAffiliateMasterReferralLink(),
+    origin + '/signup/affiliater?ref=ABC123'
+  );
+
+  assert.equal(reads, 1);
+
+  for (const response of [
+    { data: { id: 'foreign', referral_code: 'ABC123' }, error: null },
+    { data: { id: 'owner', referral_code: null }, error: null },
+    { data: { id: 'owner', referral_code: '../invalid' }, error: null },
+    { data: null, error: { message: 'Denied' } }
+  ]) {
+    assert.equal(
+      await actions(client(response), {}, undefined, origin)
+        .fetchAffiliateMasterReferralLink(),
+      null
+    );
+  }
+
+  assert.equal(
+    await actions(client(valid), {}, undefined, 'https://example.com')
+      .fetchAffiliateMasterReferralLink(),
+    null
+  );
+
+  const before = reads;
+
+  assert.equal(
+    await actions(
+      client(valid),
+      {},
+      { data: false, error: null },
+      origin
+    ).fetchAffiliateMasterReferralLink(),
+    null
+  );
+
+  assert.equal(reads, before);
+});
+
+
+test('referral tree validates session-owned hierarchy', async () => {
+  const direct = {
+    id: '00000000-0000-4000-8000-000000000001',
+    parent_id: 'owner',
+    full_name: 'Direct Partner',
+    rank: 'Starter',
+    created_at: '2026-12-20',
+    tier: 1,
+    sales_volume: 50000,
+    email: 'private'
+  };
+
+  const sub = {
+    ...direct,
+    id: '00000000-0000-4000-8000-000000000002',
+    parent_id: direct.id,
+    full_name: 'Sub Partner',
+    tier: 2
+  };
+
+  const receipt = {
+    owner_id: 'owner',
+    tier1_count: 1,
+    tier2_count: 1,
+    total_count: 2,
+    rows: [direct, sub]
+  };
+
+  let calls = 0;
+
+  function client(result = receipt) {
+    return {
+      from(table) {
+        assert.equal(table, 'affiliates');
+
+        return {
+          select(fields) {
+            assert.equal(
+              fields,
+              'id, full_name, rank, sales_volume'
+            );
+
+            return {
+              eq(field, id) {
+                assert.equal(field, 'id');
+                assert.equal(id, 'owner');
+
+                return {
+                  single() {
+                    return {
+                      data: {
+                        id: 'owner',
+                        full_name: 'Root',
+                        rank: 'Starter',
+                        sales_volume: 0
+                      },
+                      error: null
+                    };
+                  }
+                };
+              }
+            };
+          }
+        };
+      },
+      rpc(name, args) {
+        calls++;
+        assert.equal(name, 'cp_affiliate_referral_tree_v1');
+        assert.deepEqual(args, { p_after: null });
+
+        return { data: result, error: null };
+      }
+    };
+  }
+
+  const api = actions(client());
+  const tree = await api.fetchReferralTree('owner');
+
+  assert.equal(tree.name, 'Root');
+  assert.equal(tree.children.length, 1);
+  assert.equal(tree.children[0].id, direct.id);
+  assert.equal(tree.children[0].children.length, 1);
+  assert.equal(tree.children[0].children[0].id, sub.id);
+  assert.equal(tree.children[0].salesVolume, null);
+  assert.equal(tree.children[0].email, undefined);
+  assert.equal(tree.children[0].commissionRate, null);
+
+  const before = calls;
+
+  assert.equal(await api.fetchReferralTree('foreign'), null);
+
+  assert.equal(
+    await actions(
+      client(),
+      {},
+      { data: false, error: null }
+    ).fetchReferralTree(),
+    null
+  );
+
+  assert.equal(calls, before);
+
+  for (const invalid of [
+    { ...receipt, owner_id: 'foreign' },
+    { ...receipt, total_count: 3 },
+    { ...receipt, rows: [direct, direct] },
+    { ...receipt, rows: [direct] },
+    { ...receipt, rows: [{ ...direct, parent_id: 'foreign' }, sub] },
+    { ...receipt, rows: [direct, { ...sub, parent_id: sub.id }] },
+    { ...receipt, rows: [direct, { ...sub, tier: 3 }] }
+  ]) {
+    assert.equal(
+      await actions(client(invalid)).fetchReferralTree(),
+      null
+    );
+  }
+
+  const empty = await actions(client({
+    owner_id: 'owner',
+    tier1_count: 0,
+    tier2_count: 0,
+    total_count: 0,
+    rows: []
+  })).fetchReferralTree();
+
+  assert.deepEqual(empty.children, []);
+});
+
+test('referral tree paginates over 100 partners', async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    id: '00000000-0000-4000-8000-' +
+      String(i + 1).padStart(12, '0'),
+    parent_id: 'owner',
+    full_name: 'Partner ' + (i + 1),
+    rank: 'Starter',
+    created_at: '2026-12-20',
+    tier: 1
+  }));
+
+  function client(repeat = false) {
+    return {
+      from() {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  single() {
+                    return {
+                      data: {
+                        id: 'owner',
+                        full_name: 'Root',
+                        rank: 'Starter',
+                        sales_volume: 0
+                      },
+                      error: null
+                    };
+                  }
+                };
+              }
+            };
+          }
+        };
+      },
+      rpc(name, args) {
+        assert.equal(name, 'cp_affiliate_referral_tree_v1');
+
+        if (args.p_after !== null) {
+          assert.equal(args.p_after, rows[99].id);
+        }
+
+        return {
+          error: null,
+          data: {
+            owner_id: 'owner',
+            tier1_count: 101,
+            tier2_count: 0,
+            total_count: 101,
+            rows: args.p_after === null
+              ? rows.slice(0, 100)
+              : repeat
+                ? [rows[99]]
+                : rows.slice(100)
+          }
+        };
+      }
+    };
+  }
+
+  const tree = await actions(client()).fetchReferralTree();
+
+  assert.equal(tree.children.length, 101);
+  assert.equal(new Set(tree.children.map(n => n.id)).size, 101);
+
+  assert.equal(
+    await actions(client(true)).fetchReferralTree(),
+    null
+  );
+});
+
+
+test('affiliate catalogue preserves public product images', async () => {
+  const productId = '01d7d2dd-aa32-46e8-b0e0-74374572025d';
+  const imageId = '00000000-0000-4000-8000-000000000001';
+
+  const page = normalizePublicPage([{
+    id: productId,
+    name: 'Test Product',
+    currency: 'PKR',
+    category: 'beauty',
+    price: 3500,
+    in_stock: true,
+    image_ids: [imageId]
+  }]);
+
+  const calls = [];
+
+  const api = actions(
+    {},
+    {},
+    undefined,
+    undefined,
+    async after => {
+      calls.push(after);
+      return { success: true, ...page };
+    }
+  );
+
+  const result = await api.fetchProducts();
+
+  assert.deepEqual(result, {
+    products: [{
+      id: productId,
+      title: 'Test Product',
+      currency: 'PKR',
+      category: 'beauty',
+      price: 3500,
+      image: '/api/catalogue/product-image?productId=' +
+        productId + '&imageId=' + imageId
+    }],
+    next: null
+  });
+
+  await api.fetchProducts(productId);
+
+  assert.deepEqual(calls, [null, productId]);
+
+  await assert.rejects(
+    actions({}).fetchProducts(),
+    /Unable to load products/
+  );
 });

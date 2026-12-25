@@ -4,7 +4,7 @@ import Link from 'next/link';
 import CancellationForm from './CancellationForm';
 import React, { useState, useEffect } from 'react';
 import { FiExternalLink, FiCheck } from 'react-icons/fi';
-import { MILESTONES as milestones, formatAmount, useCustomerSection } from '@/lib/customer-portal';
+import { formatAmount, useCustomerSection } from '@/lib/customer-portal';
 
 export default function OrdersPage() {
   const { rows: orders, loading, loadError } = useCustomerSection('orders');
@@ -21,6 +21,7 @@ export default function OrdersPage() {
       <div className="space-y-6 animate-fade-in">
         <Link href="/customerportal/returns" className="inline-block border rounded-lg px-4 py-2 text-sm font-semibold">Returns and order support</Link>
         {orders.map((order) => {
+          const milestones = order.milestones;
           const fillPercent = order.currentStep ? ((order.currentStep - 1) / (milestones.length - 1)) * 100 : 0;
           return (
             <div key={order.id} className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow">
@@ -28,10 +29,10 @@ export default function OrdersPage() {
                 <div>
                   <p className="font-bold text-slate-900 ">{order.number} <span className="text-xs font-semibold text-slate-400 ml-1 ">&middot; Placed {order.placedDate}</span></p>
                   <p className="text-sm font-medium text-slate-500 mt-0.5">{order.product}</p>
-                  <p className="text-sm font-bold text-slate-900 mt-1">{formatAmount(order.total)}</p>
+                  <p className="text-sm font-bold text-slate-900 mt-1">{formatAmount(order.total, order.currency)}</p>
                 </div>
                 <div className="text-left sm:text-right">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">International Waybill</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">{order.domestic ? 'Domestic delivery' : 'Delivery tracking'}</p>
                   {order.courierUrl ? <a href={order.courierUrl} rel="noreferrer" className="text-sm font-black text-green-700 hover:underline inline-flex items-center gap-1 mt-0.5">
                     {order.tracking || 'Track order'} <FiExternalLink />
                   </a> : <p className="text-sm text-slate-500">{order.tracking || 'Tracking unavailable'}</p>}

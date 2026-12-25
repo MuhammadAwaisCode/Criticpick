@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import { useState, useEffect, useRef } from 'react';
 import { 
@@ -24,6 +25,18 @@ import VendorMarketControls from './VendorMarketControls';
 
 export default function StoreSettingsPage() {
   const { vendorData, loading: isLoadingVendor, error: vendorError } = useVendor();
+
+  return (
+    <StoreSettingsContent
+      key={vendorData?.id ?? 'unavailable'}
+      vendorData={vendorData}
+      isLoadingVendor={isLoadingVendor}
+      vendorError={vendorError}
+    />
+  );
+}
+
+function StoreSettingsContent({ vendorData, isLoadingVendor, vendorError }) {
 
   const [toast, setToast] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -54,7 +67,7 @@ export default function StoreSettingsPage() {
   const [settings, setSettings] = useState({
     // Store Branding
     storeName: '',
-    slug: '', biography:'', publishSupport:false,
+    slug: vendorData?.slug || '', biography:'', publishSupport:false,
     tagline: '',
     description: '',
     logoUrl: '',
@@ -80,6 +93,28 @@ export default function StoreSettingsPage() {
     physicalAddress: '',
   });
 
+  const [storeSource, setStoreSource] = useState({
+    slug: vendorData?.slug,
+    reload
+  });
+
+  if (
+    storeSource.slug !== vendorData?.slug ||
+    storeSource.reload !== reload
+  ) {
+    setStoreSource({
+      slug: vendorData?.slug,
+      reload
+    });
+    setStoreLoading(true);
+    setRevision(null);
+    setStoreError(null);
+    setSettings(prev => ({
+      ...prev,
+      slug: vendorData?.slug || ''
+    }));
+  }
+
   function applyStore(record) {
     setRevision(record.revision);
     setSettings(prev => ({...prev, slug:record.slug,biography:record.biography,publishSupport:record.publishSupport,storeName:record.display_name, tagline:record.tagline, description:record.description, supportEmail:record.support_email, supportPhone:record.support_phone,...record.preferences}));
@@ -87,8 +122,6 @@ export default function StoreSettingsPage() {
   useEffect(() => {
     if (!vendorData?.id) return;
     let active = true;
-    setStoreLoading(true); setRevision(null); setStoreError(null);
-    setSettings(prev => ({...prev, slug:vendorData.slug || ''}));
     getExtendedStoreSettings().then(result => {
       if (!active) return;
       if (!result.success) setStoreError(result.error);
@@ -102,10 +135,6 @@ export default function StoreSettingsPage() {
     const scope = {};
     assetSession.current = scope;
     uploading.current = new Set();
-    setIsUploading({});
-    setAssetsReady(false);
-    setAssetError(null);
-    setSettings(prev => ({ ...prev, logoUrl: '', coverBannerUrl: '', faviconUrl: '' }));
     fetch('/api/vendor/store-assets', { cache: 'no-store' })
       .then(async response => {
         if (!response.ok) throw Error('Load failed');
@@ -118,6 +147,20 @@ export default function StoreSettingsPage() {
       .catch(() => { if (assetSession.current === scope) setAssetError('Store images could not be loaded.'); });
     return () => { if (assetSession.current === scope) assetSession.current = null; };
   }, [vendorData?.id, assetReload]);
+
+  function retryAssets() {
+    assetSession.current = null;
+    setIsUploading({});
+    setAssetsReady(false);
+    setAssetError(null);
+    setSettings(prev => ({
+      ...prev,
+      logoUrl: '',
+      coverBannerUrl: '',
+      faviconUrl: ''
+    }));
+    setAssetReload(n => n + 1);
+  }
 
   const handleChange = (field, value) => {
     setSettings((prev) => ({ ...prev, [field]: value }));
@@ -217,7 +260,7 @@ export default function StoreSettingsPage() {
             <Store className="w-5 h-5 text-blue-600" />
             <h2>Store Branding</h2>
           </div>
-          {assetError && <p role="alert" className="text-xs text-red-700">{assetError} <button type="button" className="underline" onClick={() => setAssetReload(n => n + 1)}>Retry</button></p>}
+          {assetError && <p role="alert" className="text-xs text-red-700">{assetError} <button type="button" className="underline" onClick={retryAssets}>Retry</button></p>}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Store Cover Banner */}
@@ -230,7 +273,7 @@ export default function StoreSettingsPage() {
                 className="h-36 border-2 border-dashed border-slate-200 hover:border-blue-500 rounded-xl flex flex-col items-center justify-center bg-slate-50 hover:bg-blue-50/30 transition-all cursor-pointer relative overflow-hidden group"
               >
                 {settings.coverBannerUrl ? (
-                  <img src={settings.coverBannerUrl} alt="Cover Banner" className="w-full h-full object-cover" />
+                  <CritipickImage width={1200} height={300} unoptimized loading="eager" src={settings.coverBannerUrl} alt="Cover Banner" className="w-full h-full object-cover" />
                 ) : (
                   <div className="text-center p-4">
                     <ImageIcon className="w-7 h-7 text-slate-400 mx-auto mb-1.5" />
@@ -257,7 +300,7 @@ export default function StoreSettingsPage() {
                 className="h-36 border-2 border-dashed border-slate-200 hover:border-blue-500 rounded-xl flex flex-col items-center justify-center bg-slate-50 hover:bg-blue-50/30 transition-all cursor-pointer relative overflow-hidden p-4 text-center"
               >
                 {settings.logoUrl ? (
-                  <img src={settings.logoUrl} alt="Logo" className="w-20 h-20 object-contain rounded-xl" />
+                  <CritipickImage width={80} height={80} unoptimized loading="eager" src={settings.logoUrl} alt="Logo" className="w-20 h-20 object-contain rounded-xl" />
                 ) : (
                   <div>
                     <div className="w-12 h-12 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-sm mx-auto mb-2">
@@ -342,7 +385,7 @@ export default function StoreSettingsPage() {
             </div>
             <div className="flex items-center gap-3">
               {settings.faviconUrl && (
-                <img src={settings.faviconUrl} alt="Favicon" className="w-6 h-6 rounded border border-slate-200 object-cover" />
+                <CritipickImage width={24} height={24} unoptimized loading="eager" src={settings.faviconUrl} alt="Favicon" className="w-6 h-6 rounded border border-slate-200 object-cover" />
               )}
               <button
                 type="button"

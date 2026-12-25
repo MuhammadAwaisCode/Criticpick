@@ -15,10 +15,33 @@ export default function StorePoliciesPage() {
   const [saving,setSaving] = useState(false);
   const [review, setReview] = useState(null);
   const revision = policies.record?.revision;
+  const policyScope = JSON.stringify([
+    vendorData?.id ?? null, revision ?? null
+  ]);
+
+  const [previousPolicyScope, setPreviousPolicyScope] =
+    useState(policyScope);
+
+  const [previousPolicyRecord, setPreviousPolicyRecord] =
+    useState(policies.record);
+
+  if (previousPolicyScope !== policyScope) {
+    setPreviousPolicyScope(policyScope);
+    setReview(null);
+  }
+
+  if (
+    previousPolicyRecord !== policies.record ||
+    previousPolicyScope !== policyScope
+  ) {
+    setPreviousPolicyRecord(policies.record);
+    setPolicyInfo(policies.record?.success
+      ? {...initialPolicies,...policies.record.fields}
+      : initialPolicies);
+  }
 
   useEffect(() => {
     let active = true;
-    setReview(null);
 
     if (Number.isSafeInteger(revision)) {
       readPolicyStatus().then(result => {
@@ -33,9 +56,6 @@ export default function StorePoliciesPage() {
 
     return () => { active = false; };
   }, [vendorData?.id, revision]);
-  useEffect(() => {
-    if (policies.record?.success) setPolicyInfo({...initialPolicies,...policies.record.fields});
-  },[policies.record]);
   const [toast, setToast] = useState(null);
   const [errors, setErrors] = useState({});
   const timer = useRef(null);

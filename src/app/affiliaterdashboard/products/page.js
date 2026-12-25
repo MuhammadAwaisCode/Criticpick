@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Image from 'next/image';
 import { 
   Search, 
   Copy, 
@@ -24,6 +25,30 @@ const iconMap = {
   Furniture: Package,
   Lifestyle: ShoppingBag
 };
+
+function ProductThumbnail({ product, IconComponent }) {
+  const [failed, setFailed] = useState(false);
+
+  if (product.image && !failed) {
+    return (
+      <Image
+        src={product.image}
+        alt={product.title}
+        width={44}
+        height={44}
+        unoptimized
+        onError={() => setFailed(true)}
+        className="w-11 h-11 object-contain rounded-2xl bg-white"
+      />
+    );
+  }
+
+  return (
+    <div className="p-3 bg-purple-50 text-purple-600 rounded-2xl group-hover:bg-purple-600 group-hover:text-white transition-all duration-200">
+      <IconComponent className="w-5 h-5" />
+    </div>
+  );
+}
 
 function formatPrice(product) {
   if (product.price == null || String(product.price).trim() === '') return 'Unavailable';
@@ -206,9 +231,11 @@ export default function ProductDiscoveryPage() {
               <div>
                 {/* Badge & Icon */}
                 <div className="flex items-start justify-between mb-4">
-                  <div className="p-3 bg-purple-50 text-purple-600 rounded-2xl group-hover:bg-purple-600 group-hover:text-white transition-all duration-200">
-                    <IconComponent className="w-5 h-5" />
-                  </div>
+                  <ProductThumbnail
+                    key={product.image || product.id}
+                    product={product}
+                    IconComponent={IconComponent}
+                  />
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-lg border border-purple-100">
                     <Tag className="w-3 h-3 text-purple-600" /> {product.category || 'General'}
                   </span>

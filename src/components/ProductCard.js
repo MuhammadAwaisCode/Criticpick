@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import { useState } from 'react';
 import Link from 'next/link';
@@ -19,7 +20,7 @@ export default function ProductCard({ product, compact = false }) {
     <div className={`product-card relative bg-white rounded-lg overflow-hidden border border-stone-200 shadow-sm max-w-full ${compact ? 'w-[140px] sm:w-[170px] shrink-0 snap-start' : 'w-full'}`}>
       {hasDiscount && <span className="absolute top-2 left-2 z-10 text-white text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500">-{Math.round((1 - Number(product.price) / Number(product.originalPrice)) * 100)}%</span>}
       <Link href={productHref} className="block">
-        {image && failedImage !== image ? <img src={image} alt={product.name} loading="lazy" decoding="async" onError={() => setFailedImage(image)} className={`w-full object-cover ${compact ? 'h-[100px] sm:h-[130px]' : 'h-[120px] sm:h-[140px] md:h-[160px]'}`} /> : <div className={`bg-purple-50 flex items-center justify-center text-xs text-gray-500 ${compact ? 'h-[100px] sm:h-[130px]' : 'h-[120px] sm:h-[140px] md:h-[160px]'}`}>Image unavailable</div>}
+        {image && failedImage !== image ? <CritipickImage width={400} height={400} unoptimized src={image} alt={product.name} loading="lazy" decoding="async" onError={() => setFailedImage(image)} className={`w-full object-cover ${compact ? 'h-[100px] sm:h-[130px]' : 'h-[120px] sm:h-[140px] md:h-[160px]'}`} /> : <div className={`bg-purple-50 flex items-center justify-center text-xs text-gray-500 ${compact ? 'h-[100px] sm:h-[130px]' : 'h-[120px] sm:h-[140px] md:h-[160px]'}`}>Image unavailable</div>}
         <div className="p-2.5 sm:p-3 pb-0">
           {product.brand && <p className="text-[10px] text-purple-500 font-bold uppercase mb-0.5 truncate">{product.brand}</p>}
           <p className="text-xs sm:text-sm font-bold text-gray-800 leading-snug mb-1.5 line-clamp-2 min-h-[2.2em] break-words">{product.name}</p>

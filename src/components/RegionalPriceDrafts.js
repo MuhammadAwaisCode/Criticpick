@@ -21,7 +21,7 @@ function Drafts({product,owner}){
  const [client]=useState(createClient),[rows,setRows]=useState(null),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
  const lock=useRef(false);
  useEffect(()=>{
-   let current=true;setRows(null);setError('');
+   let current=true;
    client.rpc('cp_regional_drafts_v1',{p_product:product}).then(({data,error})=>{
      if(!current)return;
      try{if(error)throw Error();setRows(snapshot(data,owner,product));}catch{setError('Regional pricing is unavailable.');}
@@ -48,5 +48,5 @@ function Drafts({product,owner}){
  {rows?.map(row=><form key={row.market+row.revision} onSubmit={e=>save(e,row)} className="flex flex-wrap items-center gap-3 border-t pt-3">
  <label>{row.market} price ({row.currency}) <input className="border rounded p-2" name="price" required inputMode="decimal" defaultValue={row.price||''}/></label>
  <label><input type="checkbox" name="available" defaultChecked={row.available}/> Available in draft</label><button disabled={busy} className="border rounded p-2">Save draft</button></form>)}
- <button type="button" disabled={busy} className="underline" onClick={()=>{setMessage('');setReload(x=>x+1);}}>Refresh drafts</button><ListingReviews product={product} owner={owner} drafts={rows||[]}/></section>;
+ <button type="button" disabled={busy} className="underline" onClick={()=>{setRows(null);setError('');setMessage('');setReload(x=>x+1);}}>Refresh drafts</button><ListingReviews product={product} owner={owner} drafts={rows||[]}/></section>;
 }

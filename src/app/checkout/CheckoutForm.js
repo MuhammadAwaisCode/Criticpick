@@ -9,22 +9,46 @@ import { productPrice } from '@/lib/storefront-navigation';
 const money = n => productPrice(n/100,'PKR');
 const field = 'mt-1.5 w-full min-w-0 rounded-lg border border-stone-300 bg-white p-3 text-base focus:border-purple-700';
 const button = 'w-full rounded-lg bg-purple-800 px-4 py-3 text-white font-semibold disabled:opacity-50';
+function readRecovery(storageKey) {
+ try {
+  const raw=localStorage.getItem(storageKey);
+  const record=raw===null?null:JSON.parse(raw);
+
+  if(raw!==null&&!checkoutConfirmation(record)){
+    throw Error();
+  }
+
+  return {
+    ready:true,
+    pending:record
+      ? {confirmation:record,orderId:null}
+      : null,
+    notice:''
+  };
+ } catch {
+  return {
+    ready:false,
+    pending:null,
+    notice:'Checkout recovery storage is unavailable. No new order can be placed.'
+  };
+ }
+}
+
 export default function CheckoutForm({customerId,cartItems}) {
  const storageKey=`critipick_checkout_v1:${customerId}`;
  const [addresses,setAddresses]=useState(null),[address,setAddress]=useState(''),[coupon,setCoupon]=useState('');
- const [quote,setQuote]=useState(null),[pending,setPending]=useState(null),[ready,setReady]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ const [initial]=useState(()=>readRecovery(storageKey));
+ const ready=initial.ready;
+
+ const [quote,setQuote]=useState(null);
+ const [pending,setPending]=useState(initial.pending);
+ const [notice,setNotice]=useState(initial.notice);
+ const [busy,setBusy]=useState(false);
  const [walletBalance,setWalletBalance]=useState(null),[useWallet,setUseWallet]=useState(false);
  const lock=useRef(false);
  const fingerprint=JSON.stringify(cartItems.map(i=>[i.id,i.quantity]).sort((a,b)=>a[0].localeCompare(b[0])));
  useEffect(()=>{
   let active=true;
-  setWalletBalance(null);setUseWallet(false);
-  try {
-   const raw=localStorage.getItem(storageKey);
-   const record=raw?JSON.parse(raw):null;
-   if (raw!==null && !checkoutConfirmation(record)) throw Error();
-   if(record)setPending({confirmation:record,orderId:null});setReady(true);
-  }catch{setNotice('Checkout recovery storage is unavailable. No new order can be placed.');}
   fetchCustomerSection('addresses').then(r=>{if(active&&r.success&&Array.isArray(r.rows))setAddresses(r.rows);}).catch(()=>{});
   checkoutWalletAvailability().then(r=>{if(active&&r.ok)setWalletBalance(r.availableMinor);}).catch(()=>{});
   return()=>{active=false;};
@@ -73,7 +97,7 @@ export default function CheckoutForm({customerId,cartItems}) {
   {walletBalance>0&&<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={useWallet} disabled={busy||!ready} onChange={e=>{setUseWallet(e.target.checked);setQuote(null);}}/>Use wallet credit ({money(walletBalance)} available; final amount verified by server)</label>}
   {!validCart&&<p className="text-sm text-amber-800">Checkout requires a nonempty PKR cart.</p>}
   <button type="button" className={button} disabled={busy||!ready||!validCart||!address} onClick={requestQuote}>Verify order total</button>
-  {validQuote&&<div className="space-y-2 border-t pt-4 text-sm"><p>Verified item subtotal: {money(quote.subtotalMinor)}</p><p>Delivery: {money(quote.shippingMinor)}</p><p>Discount: {money(quote.discountMinor)}</p>{Boolean(quote.walletDebitMinor)&&<p>Wallet credit: −{money(quote.walletDebitMinor)}</p>}<p className="font-bold text-lg">COD due: {money(quote.totalMinor)}</p><p className="text-xs">Quote valid until {new Date(quote.expiresAt).toLocaleTimeString()}. Stock and price are rechecked during placement.</p><button type="button" className={button} disabled={busy||!ready} onClick={place}>Confirm COD order</button></div>}
+  {validQuote&&<div className="space-y-2 border-t pt-4 text-sm"><p>Verified item subtotal: {money(quote.subtotalMinor)}</p><p>Delivery: {money(quote.shippingMinor)}</p>{Boolean(quote.addedTaxMinor)&&<p>Tax: {money(quote.addedTaxMinor)}</p>}<p>Discount: {money(quote.discountMinor)}</p>{Boolean(quote.walletDebitMinor)&&<p>Wallet credit: −{money(quote.walletDebitMinor)}</p>}<p className="font-bold text-lg">COD due: {money(quote.totalMinor)}</p><p className="text-xs">Quote valid until {new Date(quote.expiresAt).toLocaleTimeString()}. Stock and price are rechecked during placement.</p><button type="button" className={button} disabled={busy||!ready} onClick={place}>Confirm COD order</button></div>}
   {notice&&<p role="status" className="text-sm text-amber-800">{notice}</p>}
  </section>;
 }

@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache';
 
 export async function submitAffiliateDecision(formData) {
   try {
-    const db = createClient();
+    const db = (await createClient());
     const result = await decideAffiliate(db, await getAccount(db), formData, process.env);
     if (result.ok) revalidatePath('/superadmin/affiliate-applications');
     return result;

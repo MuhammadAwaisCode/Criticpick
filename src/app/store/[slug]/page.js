@@ -1,3 +1,4 @@
+import CritipickImage from 'next/image';
 
 import Link from 'next/link';
 import { vendorSection } from '@/services/vendor/account-settings';
@@ -84,7 +85,9 @@ async function readPublicSeo(db, slug) {
   return fields;
 }
 
-export async function generateMetadata({ params, searchParams }) {
+export async function generateMetadata({ params: routePromise, searchParams: queryPromise }) {
+  const params = await routePromise;
+  const searchParams = await queryPromise;
   const slug = params.slug;
   const after = searchParams?.after ?? null;
 
@@ -171,9 +174,11 @@ export async function generateMetadata({ params, searchParams }) {
 }
 
 export default async function VendorStore({
-  params,
-  searchParams
+  params: routePromise,
+  searchParams: queryPromise
 }) {
+  const params = await routePromise;
+  const searchParams = await queryPromise;
   const slug = params.slug;
   const after = searchParams.after ?? null;
 
@@ -282,16 +287,16 @@ export default async function VendorStore({
         style={{ borderColor: color(profile.primaryColor) }}
       >
         {banner && (
-          <img
+          <CritipickImage width={1280} height={320} unoptimized loading="eager"
             src={banner}
             alt={`${name} store banner`}
-            className="w-full aspect-[4/1] object-cover"
+            className="w-full h-auto aspect-[4/1] object-cover"
           />
         )}
 
         <div className="flex flex-wrap items-center gap-5 px-6 py-6">
           {logo && (
-            <img
+            <CritipickImage width={112} height={112} unoptimized loading="eager"
               src={logo}
               alt={`${name} logo`}
               className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl border bg-white object-contain"
@@ -368,7 +373,7 @@ export default async function VendorStore({
     <h2 className="text-xl font-semibold">Store Policies</h2>
 
     <p className="text-sm">
-      Eligible product returns follow Criticpick's mandatory seven-day
+      Eligible product returns follow Criticpick&apos;s mandatory seven-day
       return policy. Marketplace policies and applicable customer rights
       take precedence over supplemental vendor terms.
     </p>
@@ -435,7 +440,7 @@ export default async function VendorStore({
                     borderColor: color(profile.accentColor)
                   }}
                 >
-                  <img
+                  <CritipickImage width={400} height={400} unoptimized
                     className="w-full h-48 object-contain"
                     src={product.image}
                     alt={product.name}

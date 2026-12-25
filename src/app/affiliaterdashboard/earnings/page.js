@@ -16,6 +16,7 @@ const revenueSources = [
 export default function FinancialEarningsPage() {
   const [timeRange, setTimeRange] = useState('30days');
   const [commissions, setCommissions] = useState(null);
+  const [asOf, setAsOf] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -27,7 +28,10 @@ export default function FinancialEarningsPage() {
       try {
         const data = await fetchCommissionsLog();
         if (!Array.isArray(data)) throw new Error('Invalid response');
-        if (active) setCommissions(data);
+        if (active) {
+          setAsOf(Date.now());
+          setCommissions(data);
+        }
       } catch {
         if (active) setError('Unable to load commission records.');
       } finally {
@@ -39,11 +43,11 @@ export default function FinancialEarningsPage() {
     return () => { active = false; };
   }, []);
 
-  const cutoff = Date.now() - (timeRange === '7days' ? 7 : 30) * 86400000;
+  const cutoff = asOf - (timeRange === '7days' ? 7 : 30) * 86400000;
   const filteredCommissions = commissions === null ? null : commissions.filter(c => {
     if (timeRange === 'all') return true;
     const timestamp = Date.parse(c.created_at);
-    return Number.isFinite(timestamp) && timestamp >= cutoff && timestamp <= Date.now();
+    return Number.isFinite(timestamp) && timestamp >= cutoff && timestamp <= asOf;
   });
 
   const recordedCounts = filteredCommissions === null ? null : Object.fromEntries(

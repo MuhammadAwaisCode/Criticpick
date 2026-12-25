@@ -4,11 +4,16 @@ import {FileCheck,RefreshCw,UploadCloud} from 'lucide-react';
 import {createClient} from '@/lib/supabase/client';
 import {documentOptions,validateDocument,validReservation,validDocumentList,documentStatus} from '@/lib/vendor-document-input';
 
-export default function VendorDocumentPanel({requestId,draft,dirty,onSave,busy:parentBusy,onBusy}){
+export default function VendorDocumentPanel(props){
+ const key=JSON.stringify([props.requestId,!!props.dirty]);
+ return <DocumentContent key={key} {...props}/>;
+}
+
+function DocumentContent({requestId,draft,dirty,onSave,busy:parentBusy,onBusy}){
  const [rows,setRows]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const lock=useRef(false);
  const db=useRef(null);
- useEffect(()=>{let live=true;setRows(null);setMessage('');if(!requestId||dirty)return;db.current=createClient();db.current.rpc('list_vendor_documents',{p_request_id:requestId}).then(({data,error})=>{if(live){if(error||!validDocumentList(data))setMessage('Could not load document status. Refresh to try again.');else setRows(data);}}).catch(()=>{if(live)setMessage('Could not load document status.');});return()=>{live=false;};},[requestId,dirty]);
+ useEffect(()=>{let live=true;if(!requestId||dirty)return;db.current=createClient();db.current.rpc('list_vendor_documents',{p_request_id:requestId}).then(({data,error})=>{if(live){if(error||!validDocumentList(data))setMessage('Could not load document status. Refresh to try again.');else setRows(data);}}).catch(()=>{if(live)setMessage('Could not load document status.');});return()=>{live=false;};},[requestId,dirty]);
  async function load(){const {data,error}=await db.current.rpc('list_vendor_documents',{p_request_id:requestId});if(error||!validDocumentList(data))throw new Error('Document status could not be confirmed.');setRows(data);return data;}
  async function refresh(){if(lock.current||parentBusy)return;lock.current=true;setBusy(true);onBusy(true);setMessage('');try{await load();}catch{setMessage('Could not load document status. Try again.');}finally{lock.current=false;setBusy(false);onBusy(false);}}
  async function upload(type,file){

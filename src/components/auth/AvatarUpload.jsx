@@ -1,3 +1,5 @@
+import CritipickImage from 'next/image';
+
 export default function AvatarUpload({ image, letter, onChange, onBlur, inputId = 'avatar-upload' }) {
   return (
     <div className="mb-6 flex justify-center">
@@ -5,7 +7,7 @@ export default function AvatarUpload({ image, letter, onChange, onBlur, inputId 
         <div className="h-24 w-24 rounded-full bg-gradient-to-br from-teal-400/40 via-white/10 to-amber-300/30 p-[2px]">
           <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full border border-white/10 bg-white/[0.04] text-xl font-semibold text-teal-300">
             {image ? (
-              <img src={image} alt="Avatar preview" className="h-full w-full object-cover" />
+              <CritipickImage width={96} height={96} unoptimized loading="eager" src={image} alt="Avatar preview" className="h-full w-full object-cover" />
             ) : (
               <span>{letter}</span>
             )}

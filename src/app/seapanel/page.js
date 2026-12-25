@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import { useState, useEffect, useMemo, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
@@ -119,7 +120,7 @@ export default function SeaPanelPage() {
               <i className="fas fa-bell" />
               <span className="absolute top-0 right-0 w-2 h-2 bg-red-500 rounded-full border-2 border-white" />
             </button>
-            <img src="https://ui-avatars.com/api/?name=User" className="w-8 h-8 rounded-full border shadow-sm" alt="User avatar" />
+            <CritipickImage width={32} height={32} unoptimized loading="eager" src="https://ui-avatars.com/api/?name=User" className="w-8 h-8 rounded-full border shadow-sm" alt="User avatar" />
           </div>
         </header>
 

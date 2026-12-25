@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 import { useState, useEffect, useRef } from 'react';
 import { User, Mail, Phone, ShieldCheck, KeyRound, Save, Camera, Loader2, Building2, Globe } from 'lucide-react';
 import { changeVendorPassword, readVendorAvatar, requestVendorEmailChange } from '@/actions/vendorAccountSettings';
@@ -7,13 +8,22 @@ import { useVendor } from '@/context/VendorContext';
 
 export default function VendorProfilePage() {
   const { vendorData, loading, error: vendorError } = useVendor();
+
+  return <VendorProfileContent
+    key={vendorData?.id ?? 'unavailable'}
+    vendorData={vendorData}
+    loading={loading}
+    vendorError={vendorError}
+  />;
+}
+
+function VendorProfileContent({ vendorData, loading, vendorError }) {
   const contacts = useVendorSection('profile',vendorData?.id);
   const photoInput = useRef(null);
   const [avatar,setAvatar] = useState(null);
   const [uploading,setUploading] = useState(false);
   useEffect(() => {
     let active=true;
-    setAvatar(null);
     if (vendorData?.id) readVendorAvatar().then(result=>{if(active) setAvatar(result);})
       .catch(()=>{if(active) setAvatar({error:'Profile photo storage is unavailable.'});});
     return ()=>{active=false;};
@@ -53,10 +63,30 @@ export default function VendorProfilePage() {
   const [isSaving, setIsSaving] = useState(false);
   const [profile, setProfile] = useState({ fullName: '', email: '', phone: '', storeName: '', country: '', city: '', avatarUrl: '', joinedDate: null, role: 'Vendor', nationalId: '' });
   useEffect(() => () => clearTimeout(timer.current), []);
-  useEffect(() => {
-    if (!vendorData) return;
-    setProfile(prev => ({ ...prev, fullName: contacts.record?.fields?.contactName ?? vendorData.contactName ?? '', email: vendorData.loginEmail ?? '', phone: contacts.record?.fields?.phone ?? vendorData.phone ?? '', storeName: vendorData.storeName ?? '', country: contacts.record?.fields?.country ?? vendorData.country ?? '', city: contacts.record?.fields?.city ?? vendorData.city ?? '', avatarUrl: vendorData.avatarUrl ?? '', joinedDate: vendorData.joinedDate ?? null }));
-  }, [vendorData, contacts.record]);
+  const [profileSource, setProfileSource] = useState(null);
+
+  if (
+    vendorData &&
+    (profileSource?.vendor !== vendorData ||
+     profileSource?.record !== contacts.record)
+  ) {
+    setProfileSource({
+      vendor: vendorData,
+      record: contacts.record
+    });
+
+    setProfile(prev => ({
+      ...prev,
+      fullName: contacts.record?.fields?.contactName ?? vendorData.contactName ?? '',
+      email: vendorData.loginEmail ?? '',
+      phone: contacts.record?.fields?.phone ?? vendorData.phone ?? '',
+      storeName: vendorData.storeName ?? '',
+      country: contacts.record?.fields?.country ?? vendorData.country ?? '',
+      city: contacts.record?.fields?.city ?? vendorData.city ?? '',
+      avatarUrl: vendorData.avatarUrl ?? '',
+      joinedDate: vendorData.joinedDate ?? null
+    }));
+  }
   const notify = (message, type = 'success') => {
     clearTimeout(timer.current);
     setToast({ message, type });
@@ -112,7 +142,7 @@ export default function VendorProfilePage() {
           <div className="relative">
             <div className="w-20 h-20 rounded-full bg-blue-100 border-2 border-blue-600 flex items-center justify-center text-blue-700 text-2xl font-bold overflow-hidden">
               {avatar?.path ? (
-                <img src={'/api/vendor/avatar?v='+encodeURIComponent(avatar.path)} alt={profile.fullName} className="w-full h-full object-cover" />
+                <CritipickImage width={80} height={80} unoptimized loading="eager" src={'/api/vendor/avatar?v='+encodeURIComponent(avatar.path)} alt={profile.fullName} className="w-full h-full object-cover" />
               ) : (
                 initials
               )}

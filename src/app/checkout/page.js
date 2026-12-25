@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import Link from 'next/link';
 import { FiArrowLeft, FiLock, FiShoppingBag } from 'react-icons/fi';
@@ -31,7 +32,7 @@ export default function CheckoutPage() {
                 <h2 className="text-lg font-bold text-slate-900 pb-3 border-b border-slate-100">Order Summary</h2>
                 <div className="space-y-3 max-h-60 overflow-y-auto pr-1">
                   {cartItems.map(item => <div key={item.id} className="flex items-center gap-3">
-                    {item.image ? <img src={item.image} alt={item.name} loading="lazy" className="w-12 h-12 object-cover rounded-lg border" /> : <div className="w-12 h-12 bg-slate-100 rounded-lg flex items-center justify-center shrink-0" aria-label="Image unavailable"><FiShoppingBag className="text-slate-400" /></div>}
+                    {item.image ? <CritipickImage width={48} height={48} unoptimized src={item.image} alt={item.name} loading="lazy" className="w-12 h-12 object-cover rounded-lg border" /> : <div className="w-12 h-12 bg-slate-100 rounded-lg flex items-center justify-center shrink-0" aria-label="Image unavailable"><FiShoppingBag className="text-slate-400" /></div>}
                     <div className="flex-1 min-w-0"><p className="text-xs font-semibold text-slate-800 truncate">{item.name}</p><p className="text-xs text-slate-500">Qty: {item.quantity}</p></div>
                     <p className="text-xs font-bold text-slate-900">{productPrice(item.price*item.quantity,item.currency)}</p>
                   </div>)}

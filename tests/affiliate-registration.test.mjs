@@ -36,8 +36,9 @@ test('unconfirmed, inactive, mismatched or absent account never receives affilia
   }
 });
 test('status reads only own record, distinguishes recorded decisions and fails closed on missing or foreign evidence', async () => {
-  for (const status of ['pending', 'approved', 'rejected']) assert.equal(await affiliateApplicationStatus(db({ id: 'owner', status }), account), status);
-  for (const row of [null, { id: 'foreign', status: 'approved' }, { id: 'owner', status: 'other' }]) assert.equal(await affiliateApplicationStatus(db(row), account), 'unverified');
+  for (const status of ['pending', 'approved', 'rejected', 'suspended']) assert.equal(await affiliateApplicationStatus(db({ id: 'owner', status }), account), status);
+  assert.equal(await affiliateApplicationStatus(db(null), account), 'not_found');
+  for (const row of [undefined, { id: 'foreign', status: 'approved' }, { id: 'owner', status: 'other' }]) assert.equal(await affiliateApplicationStatus(db(row), account), 'unverified');
   assert.equal(await affiliateApplicationStatus(db(null, { code: 'denied' }), account), 'unverified');
   assert.equal(await affiliateApplicationStatus({ from() { throw Error('unavailable'); } }, account), 'unverified');
 });
@@ -53,15 +54,65 @@ function callbackHandler(client, actor) {
   return Function('NextResponse','createClient','getAccount','authorizedDestination','isActiveCustomer','hasRole','verificationDestination', source + '\nreturn GET;')(
     { redirect: url => url.pathname + url.search }, () => client, async () => actor, permissions.authorizedDestination, permissions.isActiveCustomer, permissions.hasRole, verificationDestination);
 }
-test('actual callback routes confirmed applicant without granting role and rejects missing or mismatched exchange', async () => {
+test('affiliate callback requires fresh login after email confirmation and rejects mismatched exchange', async () => {
   let signouts = 0;
-  const client = { ...db(null), auth: { exchangeCodeForSession: async () => ({ data: { user: { id: 'owner' } } }), signOut: async () => { signouts++; } } };
+  const client = { ...db(null), auth: { exchangeCodeForSession: async () => ({ data: { user: { id: 'owner' } } }), signOut: async options => {
+    assert.equal(options.scope, 'local');
+    signouts++;
+    return { error: null };
+  } } };
   const run = callbackHandler(client, account);
-  assert.equal(await run({ url: 'https://store.example/auth/callback?role=affiliate&code=synthetic&next=https://evil.example' }), '/affiliate-application');
+  assert.equal(await run({ url: 'https://store.example/auth/callback?role=affiliate&code=synthetic&next=https://evil.example' }), '/signin/affiliater');
   assert.equal(await run({ url: 'https://store.example/auth/callback?role=affiliate' }), '/signin?error=auth-failed');
-  assert.equal(signouts, 0);
-  assert.equal(await callbackHandler(client, { ...account, id: 'foreign' })({ url: 'https://store.example/auth/callback?role=affiliate&code=synthetic' }), '/signin?error=auth-failed');
   assert.equal(signouts, 1);
+  assert.equal(await callbackHandler(client, { ...account, id: 'foreign' })({ url: 'https://store.example/auth/callback?role=affiliate&code=synthetic' }), '/signin?error=auth-failed');
+  assert.equal(signouts, 2);
   const approvedClient = { ...client, ...db({ id: 'owner', status: 'approved' }) };
-  assert.equal(await callbackHandler(approvedClient, approved)({ url: 'https://store.example/auth/callback?role=affiliate&code=synthetic' }), '/affiliaterdashboard');
+  assert.equal(await callbackHandler(approvedClient, approved)({ url: 'https://store.example/auth/callback?role=affiliate&code=synthetic' }), '/signin/affiliater');
+  assert.equal(signouts, 3);
+});
+
+
+test('affiliate callback fails closed on logout failure and preserves other portal destinations', async () => {
+  let signouts = 0;
+
+  const client = {
+    auth: {
+      exchangeCodeForSession: async () => ({
+        data: { user: { id: 'owner' } }
+      }),
+
+      signOut: async () => {
+        signouts++;
+        return { error: { code: 'logout_failed' } };
+      }
+    }
+  };
+
+  const run = callbackHandler(client, account);
+
+  assert.equal(
+    await run({
+      url: 'https://store.example/auth/callback?role=affiliate&code=synthetic'
+    }),
+    '/signin?error=auth-failed'
+  );
+
+  assert.equal(signouts, 2);
+
+  assert.equal(
+    await run({
+      url: 'https://store.example/auth/callback?role=customer&code=synthetic'
+    }),
+    '/profile'
+  );
+
+  assert.equal(
+    await run({
+      url: 'https://store.example/auth/callback?role=vendor&code=synthetic'
+    }),
+    '/vendor-application'
+  );
+
+  assert.equal(signouts, 2);
 });

@@ -88,6 +88,19 @@ function VendorLayoutContent({ children }) {
 
   const [unreadCount, setUnreadCount] = useState(null);
   const [hasMore, setHasMore] = useState(false);
+  const notificationScope = JSON.stringify([
+    vendorData?.id ?? null, pathname, notificationRevision
+  ]);
+  const [previousNotificationScope, setPreviousNotificationScope] =
+    useState(notificationScope);
+
+  if (previousNotificationScope !== notificationScope) {
+    setPreviousNotificationScope(notificationScope);
+    setNotificationState('loading');
+    setNotifications([]);
+    setUnreadCount(null);
+    setHasMore(false);
+  }
   const storeName = vendorData?.storeName || 'Vendor Panel';
   const storeInitial = (vendorData?.storeName?.trim()?.[0] || 'V').toUpperCase();
 
@@ -117,8 +130,6 @@ function VendorLayoutContent({ children }) {
 
   useEffect(() => {
     let active = true;
-    setNotificationState('loading');
-    setNotifications([]);
     let next = null;
     let pending = false;
     const seen = new Set();
@@ -143,7 +154,7 @@ function VendorLayoutContent({ children }) {
     window.addEventListener('vendor-notifications-more',more);
     load();
     return () => { active = false; window.removeEventListener('vendor-notifications-more',more); };
-  }, [pathname, notificationRevision]);
+  }, [pathname, notificationRevision, vendorData?.id]);
 
   const handleMarkAllRead = async () => {
     if (notificationLock.current || notificationState !== 'ready' || unreadCount === 0) return;

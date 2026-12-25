@@ -14,7 +14,6 @@ export default function VendorMarketControls({children,disabled=false}) {
   const lock=useRef(true);
   useEffect(()=>{
     const token={}; scope.current=token; lock.current=true;
-    setBusy(true); setError(''); setMessage(''); setSnapshot(null);
     getVendorMarketSettings().then(result=>{
       if(scope.current!==token)return;
       if(result?.success)setSnapshot(result.settings);
@@ -23,6 +22,18 @@ export default function VendorMarketControls({children,disabled=false}) {
       .finally(()=>{if(scope.current===token){lock.current=false;setBusy(false);}});
     return ()=>{if(scope.current===token)scope.current=null;};
   },[reload]);
+  function reloadMarkets() {
+    if (lock.current || disabled) return;
+
+    lock.current=true;
+    scope.current=null;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    setSnapshot(null);
+    setReload(n=>n+1);
+  }
+
   async function change(action,successMessage) {
     if(lock.current||disabled||!snapshot||error)return;
     const token=scope.current;
@@ -62,7 +73,7 @@ export default function VendorMarketControls({children,disabled=false}) {
     <div className="pt-4 border-t border-slate-100 space-y-3" aria-busy={busy}>
       <span className="block text-xs font-bold text-slate-900">Available Markets</span>
       <p className="text-xs text-slate-500">Select a market to request access. Requests and primary market changes save immediately. Approval permits listing preparation, not live selling. Pakistan is the default preference, not an automatic approval.</p>
-      {error&&<div role="alert" className="text-xs text-red-700 space-y-2"><p>{error}</p><button type="button" disabled={busy||disabled} className="border rounded-lg px-3 py-2" onClick={()=>setReload(n=>n+1)}>Reload markets</button></div>}
+      {error&&<div role="alert" className="text-xs text-red-700 space-y-2"><p>{error}</p><button type="button" disabled={busy||disabled} className="border rounded-lg px-3 py-2" onClick={reloadMarkets}>Reload markets</button></div>}
       {busy&&<p role="status" className="text-xs text-slate-500">Updating market settings…</p>}
       {message&&!error&&<p role="status" className="text-xs text-emerald-700">{message}</p>}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">

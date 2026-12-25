@@ -174,7 +174,7 @@ export default function ReviewsPage() {
                 </div>
 
                 {/* Comment Body */}
-                <p className="text-xs text-slate-700 font-medium leading-relaxed mb-4">"{review.comment}"</p>
+                <p className="text-xs text-slate-700 font-medium leading-relaxed mb-4">&quot;{review.comment}&quot;</p>
 
                 {/* Existing Reply Section */}
                 {review.reply ? (
@@ -272,7 +272,7 @@ export default function ReviewsPage() {
 
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs text-slate-600 font-medium">
               <span className="font-bold text-slate-800 block mb-1">Customer Review:</span>
-              "{replyModalReview.comment}"
+              &quot;{replyModalReview.comment}&quot;
             </div>
 
             <div>

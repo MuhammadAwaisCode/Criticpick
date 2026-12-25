@@ -109,7 +109,8 @@ export default function VendorVariantEditor({productId}){
         dimension:'',
         palette:'',
         sku:'',
-        stock:'0'
+        stock:'0',
+        price:''
       }
     ]);
   };
@@ -144,6 +145,7 @@ export default function VendorVariantEditor({productId}){
                 <th>Dimension / Size</th>
                 <th>Color / Palette</th>
                 <th>Variant SKU</th>
+                <th>Variant Price (PKR)</th>
                 <th>Draft Stock</th>
                 <th>Action</th>
               </tr>
@@ -152,16 +154,17 @@ export default function VendorVariantEditor({productId}){
             <tbody>
               {rows.map(row=>(
                 <tr key={row.id} className="border-b">
-                  {['dimension','palette','sku','stock'].map(key=>(
+                  {['dimension','palette','sku','price','stock'].map(key=>(
                     <td key={key} className="p-1">
                       <input
-                        aria-label={key}
-                        value={row[key]}
+                        aria-label={key==='price'?'Optional variant price in PKR':key}
+                        value={row[key]??''}
                         onChange={event=>update(
                           row.id,key,event.target.value
                         )}
-                        maxLength={key==='stock'?10:100}
-                        inputMode={key==='stock'?'numeric':'text'}
+                        maxLength={key==='stock'?10:key==='price'?11:100}
+                        inputMode={key==='stock'?'numeric':key==='price'?'decimal':'text'}
+                        placeholder={key==='price'?'Main price':undefined}
                         className="w-full min-w-20 border rounded p-2"
                       />
                     </td>

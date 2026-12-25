@@ -12,14 +12,23 @@ const tokenPattern = /^[0-9a-f]{64}$/;
 const cookieName = '__Host-cp-referral';
 const digest = token => createHash('sha256').update(token, 'ascii').digest('hex');
 
-// Staging-only experiment. Do not activate against the known production project.
+// Production tracking requires the approved project and explicit activation.
 function trackingConfiguration(env) {
-  if (env.AFFILIATE_TRACKING_STAGING_ENABLED !== 'true') return null;
   const url = env.NEXT_PUBLIC_SUPABASE_URL;
   const match = typeof url === 'string' && /^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/.exec(url);
-  if (!match || match[1] === 'tyalwttsquvgccpxqkeo' ||
-      match[1] !== env.AFFILIATE_TRACKING_STAGING_REF || !env.SUPABASE_SERVICE_ROLE_KEY ||
+  if (!match || !env.SUPABASE_SERVICE_ROLE_KEY ||
       (env.AFFILIATE_ATTRIBUTION_DAYS !== undefined && env.AFFILIATE_ATTRIBUTION_DAYS !== '365')) return null;
+  const production = match[1] === 'tyalwttsquvgccpxqkeo';
+
+  if (production) {
+    if (env.AFFILIATE_TRACKING_ENABLED !== 'true') return null;
+  } else {
+    if (
+      env.AFFILIATE_TRACKING_STAGING_ENABLED !== 'true' ||
+      match[1] !== env.AFFILIATE_TRACKING_STAGING_REF
+    ) return null;
+  }
+
   return { url, key: env.SUPABASE_SERVICE_ROLE_KEY };
 }
 
@@ -35,7 +44,7 @@ async function recordCandidate(request, response, slug, productId) {
   const config = trackingConfiguration(process.env);
   if (!config || !isNavigation(request)) return;
   // Verified session only. A missing session is a guest; other auth errors do not record.
-  const session = await createSessionClient().auth.getUser();
+  const session = await (await createSessionClient()).auth.getUser();
   if (session.error && session.error.name !== 'AuthSessionMissingError') return;
   const actor = session.data?.user?.id ?? null;
   if (session.error && actor || actor !== null &&
@@ -64,7 +73,7 @@ async function recordCandidate(request, response, slug, productId) {
 
 export async function GET(request, { params }) {
   let location = '/products';
-  const slug = params?.slug;
+  const slug = (await params)?.slug;
   const match = typeof slug === 'string' && slug.length === 78 && slug.match(slugPattern);
   if (match) {
     try {

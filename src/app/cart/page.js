@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import { useState } from 'react';
 import Link from 'next/link';
@@ -36,7 +37,7 @@ export default function CartPage() {
           <div className="bg-white rounded-lg border border-stone-200 p-6 sm:p-10 text-center max-w-md mx-auto shadow-sm">
             <div className="w-20 h-20 bg-purple-50 text-purple-600 rounded-full flex items-center justify-center mx-auto mb-4"><HiOutlineShoppingBag className="w-10 h-10" /></div>
             <h2 className="text-xl font-bold text-slate-800 mb-2">Your cart is empty</h2>
-            <p className="text-slate-500 text-sm mb-6">Looks like you haven't added any products to your cart yet.</p>
+            <p className="text-slate-500 text-sm mb-6">Looks like you haven&apos;t added any products to your cart yet.</p>
             <Link href="/products" className="inline-flex items-center gap-2 bg-purple-800 text-white font-medium px-6 py-3 rounded-xl hover:opacity-95 transition shadow-sm"><FiArrowLeft /> Start Shopping</Link>
           </div>
         ) : (
@@ -45,7 +46,7 @@ export default function CartPage() {
               {cartItems.map(item => (
                 <div key={item.id} className="bg-white rounded-lg border border-stone-200 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 transition hover:border-purple-200 shadow-sm">
                   <div className="flex items-center gap-4 w-full sm:w-auto min-w-0">
-                    {item.image ? <img src={item.image} alt={item.name} loading="lazy" className="w-20 h-20 sm:w-24 sm:h-24 object-cover rounded-xl bg-slate-100 border border-slate-100 shrink-0" /> : <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl bg-slate-100 flex items-center justify-center shrink-0" aria-label="Image unavailable"><FiShoppingBag className="text-slate-400" /></div>}
+                    {item.image ? <CritipickImage width={96} height={96} unoptimized src={item.image} alt={item.name} loading="lazy" className="w-20 h-20 sm:w-24 sm:h-24 object-cover rounded-xl bg-slate-100 border border-slate-100 shrink-0" /> : <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl bg-slate-100 flex items-center justify-center shrink-0" aria-label="Image unavailable"><FiShoppingBag className="text-slate-400" /></div>}
                     <div className="flex-1 min-w-0">
                       <Link href={`/products/${encodeURIComponent(item.id)}`} className="font-semibold text-slate-800 text-base mt-1 line-clamp-1 hover:text-purple-600">{item.name}</Link>
                       <p className="text-sm font-bold text-slate-900 mt-1">{productPrice(item.price,item.currency)}</p>

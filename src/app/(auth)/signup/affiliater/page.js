@@ -1,5 +1,6 @@
 'use client';
 
+import { readReferralCode } from '@/services/affiliate/master-referral.mjs';
 import { useRef, useState } from 'react';
 import { affiliateVerificationRedirect, verificationInput } from '@/lib/email-verification';
 import Link from 'next/link';
@@ -99,6 +100,14 @@ export default function AffiliaterSignUp() {
     setAuthSuccess('');
     const phone = validate();
     if (!phone) return;
+    const searchParams = new URLSearchParams(window.location.search);
+    const sponsorHint = readReferralCode(searchParams);
+
+    if (searchParams.has('ref') && !sponsorHint) {
+      setAuthError('Invalid referral link. Use a valid link or register without a referral.');
+      return;
+    }
+
     submitLock.current = true;
     setIsSubmitting(true);
     try {
@@ -111,12 +120,13 @@ export default function AffiliaterSignUp() {
       const firstName = form.firstName.trim();
       const lastName = form.lastName.trim();
       const username = form.username.trim();
-      // Untrusted registration details only. No role, approval, sponsor or referral code is granted here.
+      // Untrusted registration details only. No role, approval or sponsor binding is granted here.
       const { data, error } = await supabase.auth.signUp({
         email: verificationInput(form.email).email, password: form.password,
         options: { emailRedirectTo: affiliateVerificationRedirect(window.location.origin), data: {
           full_name: `${firstName} ${lastName}`.trim(), first_name: firstName, last_name: lastName,
-          phone, username, country: form.country, registration_intent: 'affiliate'
+          phone, username, country: form.country, registration_intent: 'affiliate',
+          ...(sponsorHint ? { affiliate_sponsor_hint: sponsorHint } : {})
         } }
       });
       if (error || !data?.user) throw new Error();
@@ -124,7 +134,7 @@ export default function AffiliaterSignUp() {
         const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
         if (signOutError) throw new Error();
       }
-      setAuthSuccess('If your registration was accepted, verify your email using the link or code. Affiliate access requires separate approval; this message does not confirm an application record.');
+      window.location.replace('/verify-email/affiliate');
       setForm({ firstName: '', lastName: '', countryIso: 'PK', phone: '', username: '', email: '', password: '', confirmPassword: '', country: '', terms: false });
       setAvatarImage(null);
     } catch {

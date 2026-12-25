@@ -4,7 +4,8 @@ import {isUuid,parsePlanPage,canPrepare} from '@/lib/postex-booking-plans.mjs';
 import {prepareBookingPlan} from './actions';
 import {readDispatchPreview} from '@/lib/postex-dispatch-preview.mjs';
 export const dynamic='force-dynamic';
-export default async function Page({searchParams}) {
+export default async function Page({searchParams: queryPromise}) {
+  const searchParams = await queryPromise;
   let result=null, split=null;
   try {
     const after=searchParams?.after;

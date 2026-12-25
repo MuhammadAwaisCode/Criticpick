@@ -27,7 +27,7 @@ async function readRows(query) {
 
 function sectionQuery(supabase, userId, section) {
   switch (section) {
-    case 'orders': return supabase.from('orders').select('id, order_number, total, status, tracking_number, courier_name, courier_url, current_step, placed_at, order_items(product_name, quantity)').eq('user_id', userId).order('placed_at', { ascending: false });
+    case 'orders': return supabase.from('orders').select('id, order_number, total, currency, payment_method, destination_country:shipping_address->>country_code, status, tracking_number, courier_name, courier_url, current_step, placed_at, order_items(product_name, quantity)').eq('user_id', userId).order('placed_at', { ascending: false });
     case 'wishlist': return supabase.from('wishlist').select('id, product_id, products(id, name, price, in_stock)').eq('user_id', userId).order('created_at', { ascending: false });
     case 'addresses': return supabase.from('addresses').select('id, name, country_label, street, city, state, postal, phone, is_default').eq('user_id', userId).order('is_default', { ascending: false });
     case 'notifications': return supabase.from('notifications').select('id, title, message, is_read').eq('user_id', userId).order('created_at', { ascending: false }).limit(20);

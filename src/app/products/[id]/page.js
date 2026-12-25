@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
@@ -21,8 +22,12 @@ import { MAX_QUANTITY } from '@/lib/cart-draft';
 
 export default function ProductDetailPage() {
   const params = useParams();
-  const productId = params?.id;
+  const productId = typeof params?.id === 'string' ? params.id : '';
 
+  return <ProductDetails key={productId} productId={productId} />;
+}
+
+function ProductDetails({ productId }) {
   const { addToCart, isHydrated } = useCart();
 
   const { role }=useUser();
@@ -38,7 +43,6 @@ export default function ProductDetailPage() {
   const [failedImage, setFailedImage] = useState(null);
   useEffect(() => {
     let active = true;
-    setLoading(true); setProduct(null); setError(''); setNotice(''); setQuantity(1); setSelectedImage(0); setZoom(false); setFailedImage(null);
     fetchPublicProduct(typeof productId === 'string' ? productId : '').then(result => {
       if (!active) return;
       if (result?.success) setProduct(result.product ? { ...result.product, title:result.product.name } : null);
@@ -108,7 +112,7 @@ export default function ProductDetailPage() {
             <div className="aspect-square bg-slate-100 rounded-2xl overflow-hidden border border-slate-200/60 relative">
               {product.images[selectedImage] && failedImage !== product.images[selectedImage] ? (
                 <button type="button" onClick={() => setZoom(v => !v)} aria-label={zoom ? 'Zoom out' : 'Zoom image'} aria-pressed={zoom} className="w-full h-full overflow-hidden cursor-zoom-in">
-                  <img src={product.images[selectedImage]} alt={product.title} onError={() => setFailedImage(product.images[selectedImage])} className={`w-full h-full object-contain transition-transform ${zoom ? 'scale-150' : ''}`} />
+                  <CritipickImage width={800} height={800} unoptimized loading="eager" src={product.images[selectedImage]} alt={product.title} onError={() => setFailedImage(product.images[selectedImage])} className={`w-full h-full object-contain transition-transform ${zoom ? 'scale-150' : ''}`} />
                 </button>
               ) : <div className="h-full flex items-center justify-center text-sm text-slate-500">Image unavailable</div>}
 
@@ -126,7 +130,7 @@ export default function ProductDetailPage() {
                       selectedImage === idx ? 'border-purple-600 ring-2 ring-purple-100' : 'border-slate-200 opacity-70 hover:opacity-100'
                     }`}
                   >
-                    <img src={img} alt={`thumbnail-${idx}`} className="w-full h-full object-cover" />
+                    <CritipickImage width={80} height={80} unoptimized loading="eager" src={img} alt={`thumbnail-${idx}`} className="w-full h-full object-cover" />
                   </button>
                 ))}
               </div>
@@ -152,6 +156,23 @@ export default function ProductDetailPage() {
               </h1>
 
               <p className="text-xs text-slate-500">{product.status}</p>
+
+              {product.seller && (
+                <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+                  <span>Sold by:</span>
+                  <span className="font-semibold break-words">
+                    {product.seller.name}
+                  </span>
+                  {product.seller.slug && (
+                    <Link
+                      href={'/store/' + product.seller.slug}
+                      className="font-semibold text-purple-700 hover:underline"
+                    >
+                      Visit Store →
+                    </Link>
+                  )}
+                </div>
+              )}
 
               {/* Price */}
               <div className="flex items-baseline gap-3 pt-2">

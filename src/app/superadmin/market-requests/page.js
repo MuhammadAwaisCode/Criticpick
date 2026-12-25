@@ -11,7 +11,8 @@ const linkClass = 'rounded-xl px-3 py-2 text-sm font-semibold text-purple-800 ho
 function pageNumber(value) {
   return value===undefined ? 1 : typeof value==='string' && /^[1-9]\d{0,5}$/.test(value) ? Number(value) : NaN;
 }
-export default async function MarketRequests({searchParams}) {
+export default async function MarketRequests({searchParams: queryPromise}) {
+  const searchParams = await queryPromise;
   const {state='requested',vendor,market} = searchParams;
   const history = vendor!==undefined || market!==undefined;
   const queuePage = pageNumber(searchParams.page);

@@ -11,8 +11,8 @@ const safeCourierUrl = (value) => {
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 };
-export const formatAmount = (value) => value != null && String(value).trim() && Number.isFinite(Number(value))
-  ? `${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (currency unverified)` : 'Unavailable';
+export const formatAmount = (value, currency) => value != null && String(value).trim() && Number.isFinite(Number(value))
+  ? `${/^[A-Z]{3}$/.test(currency || "") ? currency + " " : ""}${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${/^[A-Z]{3}$/.test(currency || "") ? "" : " (currency unverified)"}` : 'Unavailable';
 const trackingStep = (order) => {
   const step = Number(order.current_step);
   const status = String(order.status || '').trim().toLowerCase();
@@ -22,13 +22,25 @@ const trackingStep = (order) => {
   return step;
 };
 
-export const mapOrder = o => ({
+export const mapOrder = o => {
+  const domestic = o.payment_method === 'cod'
+    && o.destination_country === 'PK';
+
+  const step = trackingStep(o);
+
+  return ({
+    currency: o.currency,
+    domestic,
+    milestones: domestic
+      ? ['Order Placed', 'Shipped', 'Out for Delivery', 'Delivered']
+      : MILESTONES,
   id: o.id, number: o.order_number || o.id,
   product: (o.order_items || []).map(it => `${it.product_name}${it.quantity > 1 ? ` x${it.quantity}` : ''}`).join(', '),
   total: o.total, tracking: o.tracking_number, courier: o.courier_name,
-  courierUrl: safeCourierUrl(o.courier_url), currentStep: trackingStep(o),
+  courierUrl: safeCourierUrl(o.courier_url), currentStep: domestic && step >= 3 ? step - 1 : step,
   status: o.status, placedDate: formatDate(o.placed_at),
 });
+};
 export const mapWishlist = w => ({ id: w.id, productId: w.product_id,
   name: w.products?.name || 'Product unavailable', price: w.products?.price,
   inStock: w.products?.in_stock === true });

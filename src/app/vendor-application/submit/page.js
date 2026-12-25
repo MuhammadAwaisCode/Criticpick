@@ -6,15 +6,43 @@ import {documentTypes,documentStatus} from '@/lib/vendor-document-input';
 import {readSubmission} from '@/lib/vendor-submission';
 const button='rounded-lg bg-purple-800 px-4 py-2 text-sm text-white disabled:opacity-50';
 export default function SubmissionPage(){
- const [state,setState]=useState(null),[accepted,setAccepted]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
- const db=useRef(null),lock=useRef(false);
+ const [state,setState]=useState(null),[accepted,setAccepted]=useState(false),[busy,setBusy]=useState(true),[message,setMessage]=useState('');
+ const db=useRef(null),lock=useRef(true);
  async function run(fn){if(lock.current)return;lock.current=true;setBusy(true);setMessage('');try{await fn();}catch(e){setMessage(e instanceof Error?e.message:'Operation not confirmed. Refresh before retrying.');}finally{lock.current=false;setBusy(false);}}
  async function load() {
    setAccepted(false);
    setState(null);
    setState(await readSubmission(db.current));
  }
- useEffect(()=>{db.current=createClient();run(load);},[]);
+ useEffect(()=>{
+  let active=true;
+
+  async function initialize(){
+    try{
+      const client=createClient();
+      db.current=client;
+
+      const current=await readSubmission(client);
+
+      if(active)setState(current);
+    }catch(e){
+      if(active){
+        setMessage(e instanceof Error
+          ? e.message
+          : 'Operation not confirmed. Refresh before retrying.');
+      }
+    }finally{
+      if(active){
+        lock.current=false;
+        setBusy(false);
+      }
+    }
+  }
+
+  initialize();
+
+  return ()=>{active=false;};
+ },[]);
  async function submit() {
    if (!accepted || !state?.agreement || state.stage !== 'draft' || state.missing.length || state.blocked) return;
    await run(async () => {

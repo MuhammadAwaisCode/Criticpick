@@ -5,7 +5,8 @@ import PolicyDecision from './PolicyDecision';
 
 export const dynamic = 'force-dynamic';
 
-export default async function StorePolicyReview({ searchParams }) {
+export default async function StorePolicyReview({ searchParams: queryPromise }) {
+  const searchParams = await queryPromise;
   const states = ['pending', 'approved', 'rejected', 'revoked'];
   const state = searchParams.state ?? 'pending';
   const result = await readPolicyQueue(

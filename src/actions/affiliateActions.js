@@ -2,10 +2,16 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { getApprovedAffiliate } from '@/lib/permissions.js';
+import { hasVerifiedAffiliateSession } from '@/services/affiliate/native-session.mjs';
+import { buildMasterReferralLink } from '@/services/affiliate/master-referral.mjs';
 import { fetchPublicProduct, fetchPublicStorefront } from '@/actions/storefrontActions';
 
 // Resolve the affiliate ID from the verified session, never from caller input.
 async function getSessionUser(providedId, supabase) {
+  if (!await hasVerifiedAffiliateSession(supabase)) {
+    return null;
+  }
+
   const user = await getApprovedAffiliate(supabase);
   if (!user) return null;
 
@@ -30,6 +36,26 @@ async function getUserId(providedId) {
 /* ==========================================================================
    1. DASHBOARD OVERVIEW
    ========================================================================== */
+async function readApprovedDirectCount(supabase) {
+  try {
+    const { data, error } = await supabase.rpc(
+      'cp_affiliate_direct_count_v1'
+    );
+
+    if (
+      error !== null ||
+      !Number.isSafeInteger(data) ||
+      data < 0
+    ) {
+      return null;
+    }
+
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchAffiliateDashboardData(affiliateId) {
   try {
     const supabase = await createClient();
@@ -37,15 +63,19 @@ export async function fetchAffiliateDashboardData(affiliateId) {
     if (!user) return null;
 
     const [profile, referrals, commissions, analytics] = await Promise.all([
-      supabase.from('affiliates').select('id, rank').eq('id', user.id).single(),
-      supabase.from('affiliates').select('id', { head: true, count: 'exact' }).eq('parent_id', user.id),
+      supabase.from('affiliates').select('id, rank, referral_code').eq('id', user.id).single(),
+      readApprovedDirectCount(supabase),
       readOwnedHistory(supabase, 'commissions', user.id, 5),
       readLinkAnalytics(supabase, user.id)
     ]);
     if (profile.error || profile.data?.id !== user.id) return null;
     return {
-      profile: profile.data,
-      directReferralsCount: referrals.error ? null : referrals.count,
+      profile: { id: profile.data.id, rank: profile.data.rank },
+      masterReferralLink: buildMasterReferralLink(
+        profile.data.referral_code,
+        process.env.NEXT_PUBLIC_SITE_URL
+      ),
+      directReferralsCount: referrals,
       commissions,
       totalClicks: analytics?.totalClicks ?? null,
       attributionDays: 365
@@ -150,8 +180,8 @@ export async function changeAffiliatePassword(currentPassword, newPassword) {
 export async function fetchProducts(after = null) {
   const result = await fetchPublicStorefront(after);
   if (!result.success) throw new Error('Unable to load products');
-  return { products: result.products.map(({ id, name, currency, category, price }) =>
-    ({ id, title: name, currency, category, price })), next: result.next };
+  return { products: result.products.map(({ id, name, currency, category, price, image }) =>
+    ({ id, title: name, currency, category, price, image })), next: result.next };
 }
 
 const linkFields = 'id, affiliate_id, product_id, sub_id, slug, url, clicks, created_at';
@@ -253,17 +283,96 @@ export async function fetchAffiliateLinks(affiliateId) {
 /* ==========================================================================
    5. DIRECT REFERRALS & REFERRAL TREE
    ========================================================================== */
+export async function fetchAffiliateMasterReferralLink() {
+  try {
+    const supabase = await createClient();
+    const user = await getSessionUser(undefined, supabase);
+
+    if (!user) return null;
+
+    const { data, error } = await supabase
+      .from('affiliates')
+      .select('id, referral_code')
+      .eq('id', user.id)
+      .single();
+
+    if (error || data?.id !== user.id) return null;
+
+    return buildMasterReferralLink(
+      data.referral_code,
+      process.env.NEXT_PUBLIC_SITE_URL
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchDirectReferrals(affiliateId) {
   const supabase = await createClient();
   const user = await getSessionUser(affiliateId, supabase);
+
   if (!user) throw new Error('Unauthorized');
-  const { data, error } = await supabase.from('affiliates')
-    .select('id, full_name, rank, created_at, parent_id')
-    .eq('parent_id', user.id).order('created_at', { ascending: false });
-  if (error || !Array.isArray(data) || !validDirectRows(data, user.id)) {
-    throw new Error('Unable to load direct referrals');
+
+  const expectedCount = await readApprovedDirectCount(supabase);
+
+  if (expectedCount === null) {
+    throw new Error('Unable to verify direct referral count');
   }
-  return data.map(({ id, full_name, rank, created_at }) => ({ id, full_name, rank, created_at }));
+
+  const rows = [];
+  let after = null;
+
+  while (true) {
+    const { data, error } = await supabase.rpc(
+      'cp_affiliate_direct_list_v1',
+      { p_after: after }
+    );
+
+    if (
+      error ||
+      !Array.isArray(data) ||
+      data.length > 100 ||
+      !validDirectRows(data, user.id)
+    ) {
+      throw new Error('Unable to load direct referrals');
+    }
+
+    for (const row of data) {
+      if (
+        !productUuid.test(row.id) ||
+        (after !== null && row.id <= after) ||
+        (row.full_name !== null && typeof row.full_name !== 'string') ||
+        (row.rank !== null && typeof row.rank !== 'string') ||
+        (row.created_at !== null &&
+          (typeof row.created_at !== 'string' ||
+           !Number.isFinite(Date.parse(row.created_at))))
+      ) {
+        throw new Error('Invalid direct referral record');
+      }
+
+      rows.push(row);
+      after = row.id;
+    }
+
+    if (rows.length > expectedCount) {
+      throw new Error('Direct referral count changed; retry');
+    }
+
+    if (data.length < 100) break;
+  }
+
+  if (rows.length !== expectedCount) {
+    throw new Error('Incomplete direct referral records');
+  }
+
+  return rows
+    .sort((a, b) =>
+      (Date.parse(b.created_at) || 0) -
+      (Date.parse(a.created_at) || 0)
+    )
+    .map(({ id, full_name, rank, created_at }) => ({
+      id, full_name, rank, created_at
+    }));
 }
 
 function validDirectRows(rows, parentId) {
@@ -279,58 +388,160 @@ export async function fetchReferralTree(affiliateId) {
   try {
     const supabase = await createClient();
     const user = await getSessionUser(affiliateId, supabase);
+
     if (!user) return null;
+
     const activeId = user.id;
 
-    const [root, directs] = await Promise.all([
-      supabase.from('affiliates').select('id, full_name, rank, sales_volume').eq('id', activeId).single(),
-      supabase.from('affiliates').select('id, full_name, created_at, sales_volume, parent_id').eq('parent_id', activeId)
-    ]);
-    if (root.error || root.data?.id !== activeId || directs.error || !Array.isArray(directs.data) || !validDirectRows(directs.data, activeId)) return null;
+    const root = await supabase
+      .from('affiliates')
+      .select('id, full_name, rank, sales_volume')
+      .eq('id', activeId)
+      .single();
 
+    if (
+      root.error ||
+      root.data?.id !== activeId ||
+      (root.data.full_name !== null &&
+        typeof root.data.full_name !== 'string') ||
+      (root.data.rank !== null &&
+        typeof root.data.rank !== 'string')
+    ) return null;
+
+    const rows = [];
     const seen = new Set([activeId]);
-    for (const child of directs.data) {
-      if (!child.id || seen.has(child.id)) return null;
-      seen.add(child.id);
-    }
-    const directIds = directs.data.map(child => child.id);
-    const grouped = new Map(directIds.map(id => [id, []]));
 
-    const makeNode = (child, role, children = []) => ({
-      id: child.id,
-      name: child.full_name || 'Partner',
+    let after = null;
+    let expected = null;
+
+    while (true) {
+      const { data, error } = await supabase.rpc(
+        'cp_affiliate_referral_tree_v1',
+        { p_after: after }
+      );
+
+      if (
+        error ||
+        !data ||
+        data.owner_id !== activeId ||
+        !Array.isArray(data.rows) ||
+        data.rows.length > 100
+      ) return null;
+
+      const counts = [
+        data.tier1_count,
+        data.tier2_count,
+        data.total_count
+      ];
+
+      if (
+        counts.some(n => !Number.isSafeInteger(n) || n < 0) ||
+        counts[0] + counts[1] !== counts[2]
+      ) return null;
+
+      if (expected === null) {
+        expected = counts;
+      } else if (
+        counts.some((n, i) => n !== expected[i])
+      ) {
+        return null;
+      }
+
+      if (
+        data.rows.length !==
+        Math.min(100, expected[2] - rows.length)
+      ) return null;
+
+      for (const row of data.rows) {
+        if (
+          !row ||
+          typeof row.id !== 'string' ||
+          !productUuid.test(row.id) ||
+          seen.has(row.id) ||
+          (after !== null && row.id <= after) ||
+          (row.tier !== 1 && row.tier !== 2) ||
+          typeof row.parent_id !== 'string' ||
+          (row.full_name !== null &&
+            typeof row.full_name !== 'string') ||
+          (row.rank !== null &&
+            typeof row.rank !== 'string') ||
+          (row.created_at !== null &&
+            (typeof row.created_at !== 'string' ||
+             !Number.isFinite(Date.parse(row.created_at))))
+        ) return null;
+
+        seen.add(row.id);
+        rows.push(row);
+        after = row.id;
+      }
+
+      if (rows.length === expected[2]) break;
+    }
+
+    const directs = rows.filter(row => row.tier === 1);
+    const subPartners = rows.filter(row => row.tier === 2);
+
+    if (
+      directs.length !== expected[0] ||
+      subPartners.length !== expected[1] ||
+      !validDirectRows(directs, activeId)
+    ) return null;
+
+    const grouped = new Map(
+      directs.map(row => [row.id, []])
+    );
+
+    const makeNode = (row, role, children = []) => ({
+      id: row.id,
+      name: row.full_name || 'Partner',
       role,
-      joined: child.created_at && Number.isFinite(Date.parse(child.created_at))
-        ? new Date(child.created_at).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
+      joined: row.created_at
+        ? new Date(row.created_at).toLocaleDateString(
+            'en-US',
+            {
+              month: 'short',
+              day: '2-digit',
+              year: 'numeric'
+            }
+          )
         : null,
       commissionRate: null,
-      salesVolume: child.sales_volume ?? null,
-      avatar: child.full_name ? child.full_name.slice(0, 2).toUpperCase() : 'AF',
+      salesVolume: null,
+      avatar: row.full_name
+        ? row.full_name.slice(0, 2).toUpperCase()
+        : 'AF',
       children
     });
 
-    if (directIds.length) {
-      const { data, error } = await supabase.from('affiliates')
-        .select('id, full_name, created_at, sales_volume, parent_id')
-        .in('parent_id', directIds);
-      if (error || !Array.isArray(data)) return null;
-      for (const child of data) {
-        if (!child.id || seen.has(child.id) || !grouped.has(child.parent_id)) return null;
-        seen.add(child.id);
-        grouped.get(child.parent_id).push(makeNode(child, 'Tier 2 Sub-Partner'));
-      }
+    for (const row of subPartners) {
+      if (!grouped.has(row.parent_id)) return null;
+
+      grouped.get(row.parent_id).push(
+        makeNode(row, 'Tier 2 Sub-Partner')
+      );
     }
+
+    const ownVolume = root.data.sales_volume;
 
     return {
       id: 'node-root',
       name: root.data.full_name || 'You',
       role: root.data.rank || 'Rank unavailable',
-      salesVolume: root.data.sales_volume ?? null,
+      salesVolume:
+        typeof ownVolume === 'number' ||
+        typeof ownVolume === 'string'
+          ? ownVolume
+          : null,
       avatar: 'YOU',
-      children: directs.data.map(child => makeNode(child, 'Tier 1 Partner', grouped.get(child.id)))
+      children: directs.map(row =>
+        makeNode(
+          row,
+          'Tier 1 Partner',
+          grouped.get(row.id)
+        )
+      )
     };
-  } catch (err) {
-    console.error('fetchReferralTree Error:', err);
+  } catch {
     return null;
   }
 }

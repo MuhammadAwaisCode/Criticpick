@@ -69,8 +69,8 @@ export default function ForgotPasswordPage() {
     setError('');
 
     const cleanOtp = otp.trim();
-    if (!cleanOtp || cleanOtp.length < 6) {
-      setError('Please enter a valid 6-digit OTP code.');
+    if (!/^[0-9]{6,10}$/.test(cleanOtp)) {
+      setError('Please enter a valid verification code.');
       return;
     }
 
@@ -98,17 +98,17 @@ export default function ForgotPasswordPage() {
 
   // Sanitize OTP input to numbers only
   function handleOtpChange(value) {
-    const numericValue = value.replace(/\D/g, '').slice(0, 6);
+    const numericValue = value.replace(/\D/g, '').slice(0, 10);
     setOtp(numericValue);
     if (error) setError('');
   }
 
   return (
     <div className="bg-stone-50 min-h-[calc(100vh-120px)] flex items-center justify-center px-4 py-8 w-full">
-      
+
       {/* Compact Card Container */}
       <div className="bg-white p-5 sm:p-7 rounded-lg shadow-sm w-full max-w-md border border-stone-200 my-4">
-        
+
         {/* Top Icon Header */}
         <div className="flex flex-col items-center mb-2">
           <div className="w-14 h-14 rounded-full bg-purple-50 border-2 border-purple-200 flex items-center justify-center text-purple-700 shadow-inner mb-2">
@@ -123,11 +123,11 @@ export default function ForgotPasswordPage() {
         <h2 className="text-xl font-bold text-center text-purple-950">
           {step === 1 ? 'Forgot Password?' : 'Enter OTP Code'}
         </h2>
-        
+
         <p className="text-[11px] text-purple-600 text-center mb-4 leading-relaxed">
-          {step === 1 
-            ? 'Enter your email address to receive a 6-digit verification code.' 
-            : `We sent a 6-digit OTP code to ${email}`}
+          {step === 1
+            ? 'Enter your email address to receive a verification code.'
+            : `We sent a verification code to ${email}`}
         </p>
 
         {/* Alert Error Box */}
@@ -189,7 +189,7 @@ export default function ForgotPasswordPage() {
           <form onSubmit={handleVerifyOtp} noValidate>
             <div className="mb-4">
               <label htmlFor="otp" className="block text-xs font-semibold text-purple-900 mb-1 text-center">
-                6-Digit OTP Code
+                Email Verification Code
               </label>
               <input
                 type="text"
@@ -197,7 +197,7 @@ export default function ForgotPasswordPage() {
                 inputMode="numeric"
                 pattern="[0-9]*"
                 autoComplete="one-time-code"
-                maxLength={6}
+                maxLength={10}
                 value={otp}
                 onChange={(e) => handleOtpChange(e.target.value)}
                 placeholder="123456"
@@ -224,7 +224,7 @@ export default function ForgotPasswordPage() {
               )}
             </button>
 
-  
+
             <div className="flex flex-col items-center gap-1.5 pt-1">
               {cooldown > 0 ? (
                 <span className="text-[11px] text-purple-600 font-medium">
@@ -259,8 +259,8 @@ export default function ForgotPasswordPage() {
 
         {/* Navigation Back */}
         <div className="mt-5 pt-3 border-t border-purple-100 text-center">
-          <Link 
-            href="/signin" 
+          <Link
+            href="/signin"
             className="text-xs font-semibold text-purple-800 hover:text-purple-950 hover:underline inline-flex items-center gap-1.5 transition"
           >
             <ArrowLeft className="w-3.5 h-3.5" />

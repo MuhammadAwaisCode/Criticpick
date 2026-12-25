@@ -1,3 +1,4 @@
+import '@fontsource-variable/inter/index.css';
 import './globals.css';
 import { CartProvider } from '@/context/CartContext';
 import { UserProvider } from '@/context/UserContext';
@@ -20,12 +21,7 @@ export const viewport = { width: 'device-width', initialScale: 1, themeColor: '#
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" style={{ '--font-inter': "'Inter', sans-serif" }}>
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&display=swap" rel="stylesheet" />
-      </head>
+    <html lang="en" style={{ '--font-inter': "'Inter Variable', 'Inter', sans-serif" }}>
       <body className="font-sans bg-hero-gradient min-h-screen flex flex-col overflow-x-hidden">
         <UserProvider>
           <CartProvider>

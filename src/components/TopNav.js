@@ -1,5 +1,6 @@
 'use client';
-import { useState, useRef, useEffect } from 'react';
+import CritipickImage from 'next/image';
+import { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -50,8 +51,80 @@ const SIGNIN_ROLES = [
   { label: 'The Affiliater', href: '/signin/affiliater' },
 ];
 
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
+const fallbackLocation = {
+  city: '',
+  country: 'Pakistan',
+  displayLabel: 'Pakistan',
+  lat: null,
+  lng: null
+};
+
+function readLocation() {
+  if (typeof window === 'undefined') return null;
+
+  try {
+    const value = JSON.parse(
+      localStorage.getItem('criticpick_user_location')
+    );
+
+    if (
+      !value ||
+      typeof value.displayLabel !== 'string' ||
+      !value.displayLabel.trim()
+    ) {
+      return null;
+    }
+
+    const valid =
+      Number.isFinite(value.lat) &&
+      Math.abs(value.lat) <= 90 &&
+      Number.isFinite(value.lng) &&
+      Math.abs(value.lng) <= 180;
+
+    return valid
+      ? value
+      : { ...value, lat: null, lng: null };
+
+  } catch {
+    return null;
+  }
+}
+
+function GuestPrompt({ children }) {
+  const [visible, setVisible] = useState(() => {
+    try {
+      return !sessionStorage.getItem('hasSeenSignInPopup');
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (!visible) return;
+
+    try {
+      sessionStorage.setItem('hasSeenSignInPopup', 'true');
+    } catch {
+      /* Session storage unavailable. */
+    }
+
+    const timer = setTimeout(
+      () => setVisible(false),
+      20000
+    );
+
+    return () => clearTimeout(timer);
+  }, [visible]);
+
+  return visible ? children : null;
+}
+
 export default function TopNav() {
-  const { user, role } = useUser();
+  const { user, role, loading: userLoading } = useUser();
   const isAuthenticated = Boolean(user?.id);
   const userName = user?.email?.split('@')[0] || '';
   const accountHref = accountDestination(role, isAuthenticated);
@@ -64,19 +137,24 @@ export default function TopNav() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const selectedLanguage = 'EN';
-  const [showSignInPopup, setShowSignInPopup] = useState(false);
+  const [showSignInPopup, setShowSignInPopup] = useState(true);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutPending = useRef(false);
   const [logoutError, setLogoutError] = useState('');
 
   // --- Location State & Handlers ---
-  const [location, setLocation] = useState({
-    city: '',
-    country: 'Pakistan',
-    displayLabel: 'Pakistan',
-    lat: null,
-    lng: null
-  });
+  const mounted = useSyncExternalStore(
+    subscribe,
+    clientReady,
+    serverReady
+  );
+
+  const [savedLocation] = useState(readLocation);
+  const [selectedLocation, setLocation] = useState(null);
+
+  const location = mounted
+    ? selectedLocation || savedLocation || fallbackLocation
+    : fallbackLocation;
 
   const [isLocOpen, setIsLocOpen] = useState(false);
   const [locLoading, setLocLoading] = useState(false);
@@ -86,26 +164,55 @@ export default function TopNav() {
   const locationTrigger = useRef(null);
   const navRef = useRef(null);
 
-  const [mounted, setMounted] = useState(false);
+  const preciseChosen = useRef(false);
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    if (savedLocation) return;
 
-  // Auto-detect location on load / check localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem('criticpick_user_location');
-
-    if (saved) {
+    const controller = new AbortController();
+    const fetchIPLocation = async () => {
       try {
-        setLocation(JSON.parse(saved));
-      } catch (e) {
-        fetchIPLocation();
+        const res = await fetch('https://ipapi.co/json/', {
+          signal: controller.signal
+        });
+
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (data && data.country_name) {
+          const city = data.city || '';
+          const region = data.region || '';
+          const country = data.country_name;
+
+          const locData = {
+            area: region,
+            city: city,
+            country: country,
+            displayLabel: city ? `${city}, ${country}` : country,
+            lat: data.latitude || null,
+            lng: data.longitude || null,
+          };
+
+          if (controller.signal.aborted || preciseChosen.current) return;
+
+          setLocation(locData);
+
+          try {
+            localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
+          } catch {
+            /* Storage is optional. */
+          }
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          console.error('IP Geolocation failed:', err);
+        }
       }
-    } else {
-      fetchIPLocation();
-    }
-  }, []);
+    };
+
+    void fetchIPLocation();
+    return () => controller.abort();
+  }, [savedLocation]);
 
   // Close location modal on click outside
   useEffect(() => {
@@ -147,34 +254,6 @@ export default function TopNav() {
     return { area, city, country, shortLabel, fullLabel };
   };
 
-  // IP Location Fetch (Includes Coordinates for Map Embed)
-  const fetchIPLocation = async () => {
-    try {
-      const res = await fetch('https://ipapi.co/json/');
-      const data = await res.json();
-
-      if (data && data.country_name) {
-        const city = data.city || '';
-        const region = data.region || '';
-        const country = data.country_name;
-
-        const locData = {
-          area: region,
-          city: city,
-          country: country,
-          displayLabel: city ? `${city}, ${country}` : country,
-          lat: data.latitude || null,
-          lng: data.longitude || null,
-        };
-
-        setLocation(locData);
-        localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
-      }
-    } catch (err) {
-      console.error('IP Geolocation failed:', err);
-    }
-  };
-
   // Precise GPS Location Handler (Area + City + Pinpoint Coordinates)
   const handlePreciseLocation = () => {
     if (!navigator.geolocation) {
@@ -208,9 +287,14 @@ export default function TopNav() {
               isPrecise: true,
             };
 
+            preciseChosen.current = true;
             setLocation(locData);
             setZoomLevel(16);
-            localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
+            try {
+              localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
+            } catch {
+              /* Keep the GPS selection in memory. */
+            }
             setIsLocOpen(false);
           }
         } catch (err) {
@@ -251,47 +335,8 @@ export default function TopNav() {
     }
   }
 
-  // Sign-in popup
-  useEffect(() => {
-    if (isAuthenticated) {
-      setShowSignInPopup(false);
-      return;
-    }
-
-    if (mounted) {
-      let hasSeenPopup;
-
-      try {
-        hasSeenPopup = sessionStorage.getItem('hasSeenSignInPopup');
-      } catch {
-        return;
-      }
-
-      if (!hasSeenPopup) {
-        setShowSignInPopup(true);
-
-        try {
-          sessionStorage.setItem('hasSeenSignInPopup', 'true');
-        } catch {
-          /* storage unavailable */
-        }
-
-        const timer = setTimeout(() => {
-          setShowSignInPopup(false);
-        }, 20000);
-
-        return () => clearTimeout(timer);
-      }
-    }
-  }, [isAuthenticated, mounted]);
-
-  useEffect(() => {
-    if (openDropdown === 'account') {
-      setShowSignInPopup(false);
-    }
-  }, [openDropdown]);
-
   const toggleDropdown = (key) => {
+    if (key === 'account') setShowSignInPopup(false);
     setOpenDropdown((prev) => (prev === key ? null : key));
     setIsSubMenuOpen(false);
     setIsLocOpen(false);
@@ -386,7 +431,7 @@ export default function TopNav() {
         className="flex items-center px-1.5 sm:px-2 border border-transparent hover:border-white p-1 cursor-pointer shrink-0"
         onClick={closeAll}
       >
-        <img
+        <CritipickImage loading="eager"
           src="/logo.png"
           alt=""
           width="32"
@@ -715,7 +760,8 @@ export default function TopNav() {
           )}
 
           {/* Automatic Sign-in Popup */}
-          {showSignInPopup && !isAuthenticated && (
+          {mounted && !userLoading && !isAuthenticated && showSignInPopup && (
+            <GuestPrompt>
             <div className="absolute top-full right-0 bg-white text-black p-4 w-[240px] shadow-[0_4px_12px_rgba(0,0,0,0.15)] rounded-md z-[110] mt-2 border border-gray-200 transition-opacity duration-300">
               <div className="absolute -top-[9px] right-6 w-0 h-0 border-l-[9px] border-l-transparent border-r-[9px] border-r-transparent border-b-[9px] border-b-gray-200">
                 <div className="absolute -top-[8px] -left-[8px] w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[8px] border-b-white"></div>
@@ -754,7 +800,7 @@ export default function TopNav() {
                 </p>
               </div>
             </div>
-          )}
+          </GuestPrompt>)}
         </div>
 
         {/* Logout / Sign-in Button */}

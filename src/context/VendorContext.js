@@ -11,28 +11,59 @@ export function VendorProvider({ children }) {
   const [error, setError] = useState(null);
   const generation = useRef(0);
 
-  const loadVendor = useCallback(async () => {
-    const request = ++generation.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await fetchVendorContext();
-      if (request !== generation.current) return;
-      if (!result?.vendor || result.error) throw new Error(result?.error || 'Could not load vendor details.');
-      setVendorData(result.vendor);
-    } catch (err) {
-      if (request !== generation.current) return;
+  const resolveVendor = useCallback((request, result) => {
+    if (request !== generation.current) return;
+
+    if (!result?.vendor || result.error) {
       setVendorData(null);
-      setError(err instanceof Error ? err : new Error('Could not load vendor details.'));
-    } finally {
-      if (request === generation.current) setLoading(false);
+      setError(
+        new Error(result?.error || 'Could not load vendor details.')
+      );
+    } else {
+      setVendorData(result.vendor);
+      setError(null);
     }
+
+    setLoading(false);
   }, []);
 
+  const rejectVendor = useCallback((request, err) => {
+    if (request !== generation.current) return;
+
+    setVendorData(null);
+    setError(
+      err instanceof Error
+        ? err
+        : new Error('Could not load vendor details.')
+    );
+    setLoading(false);
+  }, []);
+
+  const loadVendor = useCallback(async () => {
+    const request = ++generation.current;
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const result = await fetchVendorContext();
+      resolveVendor(request, result);
+    } catch (err) {
+      rejectVendor(request, err);
+    }
+  }, [resolveVendor, rejectVendor]);
+
   useEffect(() => {
-    loadVendor();
-    return () => { generation.current += 1; };
-  }, [loadVendor]);
+    const request = ++generation.current;
+
+    fetchVendorContext()
+      .then(result => resolveVendor(request, result))
+      .catch(err => rejectVendor(request, err));
+
+    return () => {
+      generation.current += 1;
+    };
+  }, [resolveVendor, rejectVendor]);
 
   // Never generate a public URL or upload an identity document to an unverified bucket.
   const uploadIdentityDocument = async () => ({ error: new Error('Identity document upload is unavailable until private verification storage is configured.') });

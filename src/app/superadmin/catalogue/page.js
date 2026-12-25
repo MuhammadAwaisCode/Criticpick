@@ -11,7 +11,20 @@ export default function CatalogueAdministration() {
   async function load() {
     setCategories(await listCatalogueCategories());
   }
-  useEffect(() => { load().catch(() => setMessage('Unable to load records.')); }, []);
+  useEffect(() => {
+    let active = true;
+
+    listCatalogueCategories()
+      .then(result => { if (active) setCategories(result); })
+      .catch(() => {
+        if (active) setCategories({
+          success:false,
+          error:'Unable to load records.'
+        });
+      });
+
+    return () => { active = false; };
+  }, []);
   async function execute(operation, successMessage) {
     if (lock.current) return;
     lock.current = true; setBusy(true); setMessage('');

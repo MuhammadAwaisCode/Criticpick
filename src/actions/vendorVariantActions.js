@@ -76,7 +76,32 @@ function normalize(rows){
     skus.add(skuKey);
     options.add(optionKey);
 
-    return {dimension,palette,sku,stock};
+    if (
+      row.price != null &&
+      typeof row.price !== 'string' &&
+      typeof row.price !== 'number'
+    ) {
+      throw Error('Invalid variant price.');
+    }
+
+    const priceText = String(row.price ?? '').trim();
+
+    if (
+      priceText !== '' &&
+      (
+        !/^[0-9]{1,8}(?:\.[0-9]{1,2})?$/.test(priceText) ||
+        Number(priceText) < 0.01 ||
+        Number(priceText) > 99999999.99
+      )
+    ) {
+      throw Error('Enter a valid variant price or leave it empty.');
+    }
+
+    const price = priceText === ''
+      ? null
+      : Number(priceText);
+
+    return {dimension,palette,sku,stock,price};
   });
 }
 
@@ -95,6 +120,8 @@ async function readVariants(db,productId){
     data.variants.length>100||
     data.variants.some(row=>
       !isUuid(row?.id)||
+      !Object.hasOwn(row,'price')||
+      (row.price!==null&&typeof row.price!=='number')||
       !Number.isInteger(row.stock)||
       row.stock<0
     )||
@@ -115,7 +142,8 @@ async function readVariants(db,productId){
       dimension:row.dimension,
       palette:row.palette,
       sku:row.sku,
-      stock:String(row.stock)
+      stock:String(row.stock),
+      price:row.price===null?'':String(row.price)
     }))
   };
 }

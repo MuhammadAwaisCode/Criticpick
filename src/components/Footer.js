@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { BsWhatsapp, BsLinkedin, BsFacebook, BsInstagram, BsTwitterX, BsShieldLock, BsArrowRepeat, BsCreditCard2Front } from 'react-icons/bs';
 
-// Routes without approved content explicitly display their pending status.
-const legal = [['Privacy Policy','/privacy-policy'], ['Return & Refund Policy','/return-policy'], ['Payment Security','/payment-security'], ['Terms & Conditions','/terms']];
+
+const legal = [['Privacy Policy','/privacy-policy'], ['Return & Refund Policy','/return-policy'], ['Payment & Security Policy','/payment-security'], ['Terms & Conditions','/terms']];
 const socials = [
   ['LinkedIn', 'https://www.linkedin.com/in/critic-pick-88a074284', BsLinkedin],
   ['Whatsapp', 'https://wa.me/15595712010', BsWhatsapp],
@@ -14,8 +14,8 @@ const socials = [
 ];
 const columns = [
   ['Get to Know Us', [['About Criticpick','/about'], ['Blogs & Guides','/blogs'], ['Careers'], ['Press Releases'], ['Criticpick Cares']]],
-  ['Make Money with Us', [['Sell on Criticpick','/signup/vendor'], ['Become an Affiliate','/signup/affiliater'], ['Advertise Your Products']]],
-  ['Let Us Help You', [['Your Account','/profile'], ['Your Orders','/customerportal/orders'], ['Return & Refund Policy','/return-policy'], ['Payment Security','/payment-security'], ['Shipping Rates & Policies','/shipping-policy'], ['Help Centre','/contact']]],
+  ['Make Money with Us', [['Sell on Criticpick','/signup/vendor'], ['Become an Affiliate','/signup/affiliater'], ['Affiliate & Partner Policy','/affiliate-partner-policy'], ['Advertise Your Products']]],
+  ['Let Us Help You', [['Your Account','/profile'], ['Your Orders','/customerportal/orders'], ['Return & Refund Policy','/return-policy'], ['Payment & Security Policy','/payment-security'], ['Shipping Rates & Policies','/shipping-policy'], ['Buyer Protection Policy','/buyer-protection-policy'], ['Cashback & Coupon Policy','/cashback-coupon-policy'], ['Help Centre','/contact']]],
 ];
 export default function Footer() {
   function scrollToTop() { window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
@@ -31,7 +31,7 @@ export default function Footer() {
         <div className="flex flex-col items-center md:items-start gap-2"><Link href="/" className="text-xl font-bold italic">Criticpick</Link><p className="text-xs text-gray-400 max-w-xs text-center md:text-left">Explore products and customer reviews.</p></div>
         <div className="flex flex-wrap items-center justify-center gap-3 text-xs"><span className="border border-white/20 rounded px-3 py-1.5">English</span><Link href="/payment-security" className="flex items-center gap-2 border border-white/20 rounded px-3 py-1.5"><BsShieldLock className="text-emerald-400" /> Payment security information</Link><Link href="/return-policy" className="flex items-center gap-2 border border-white/20 rounded px-3 py-1.5"><BsArrowRepeat className="text-purple-400" /> Return policy information</Link></div>
       </div>
-      <div className="bg-slate-950 border-t border-white/10"><div className="max-w-7xl mx-auto px-6 md:px-12 py-4 flex flex-col md:flex-row items-center justify-between gap-3 text-xs"><span className="flex items-center gap-2 text-gray-400"><BsCreditCard2Front /> Payment methods pending verification</span><nav aria-label="Legal information" className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">{legal.map(([label,href]) => <Link key={href} href={href} className="text-gray-300 hover:text-white hover:underline font-medium">{label}</Link>)}</nav></div></div>
+      <div className="bg-slate-950 border-t border-white/10"><div className="max-w-7xl mx-auto px-6 md:px-12 py-4 flex flex-col md:flex-row items-center justify-between gap-3 text-xs"><span className="flex items-center gap-2 text-gray-400"><BsCreditCard2Front /> Payment options at checkout</span><nav aria-label="Legal information" className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">{legal.map(([label,href]) => <Link key={href} href={href} className="text-gray-300 hover:text-white hover:underline font-medium">{label}</Link>)}</nav></div></div>
       <div className="bg-slate-950 border-t border-white/5"><div className="max-w-7xl mx-auto px-6 md:px-12 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-400"><p>&copy; {new Date().getFullYear()} Criticpick. All rights reserved.</p><Link href="/contact" className="hover:underline">Contact support</Link></div></div>
     </footer>
   );

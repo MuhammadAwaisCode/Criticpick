@@ -7,7 +7,7 @@ const accountLabels={cash_clearing:'Cash clearing',unallocated_receipts:'Unalloc
 export default function VendorFinanceStatement({payments=false}){
  const [cursors,setCursors]=useState([null]),[revision,setRevision]=useState(0),[state,setState]=useState({loading:true,data:null,error:'',cursor:null,revision:-1});
  const cursor=cursors[cursors.length-1];
- useEffect(()=>{let active=true;setState({loading:true,data:null,error:'',cursor,revision});(async()=>{try{
+ useEffect(()=>{let active=true;(async()=>{try{
   const response=await fetchVendorFinance(cursor);
   if(!response.ok)throw new Error('Unable to load financial records.');
   const result=response.data;

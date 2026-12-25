@@ -1,11 +1,25 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import CritipickImage from 'next/image';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {listDraftMedia,changeDraftMedia,reorderDraftMedia} from '@/actions/vendorProductMediaActions';
 export default function VendorDraftMediaPanel({productId}){
  const [rows,setRows]=useState(null),[busy,setBusy]=useState(true),[pending,setPending]=useState(null),[error,setError]=useState(''),[message,setMessage]=useState('');
- const lock=useRef(false),generation=useRef(0);
- async function reload(){const result=await listDraftMedia(productId);if(!result.success)throw Error(result.error);return result.images;}
- useEffect(()=>{const g=++generation.current;reload().then(r=>{if(g===generation.current)setRows(r);}).catch(e=>{if(g===generation.current)setError(e.message);}).finally(()=>{if(g===generation.current)setBusy(false);});return()=>{generation.current++;};},[productId]);
+ const lock=useRef(false);
+ const reload=useCallback(async()=>{
+  const result=await listDraftMedia(productId);
+  if(!result.success)throw Error(result.error);
+  return result.images;
+ },[productId]);
+ useEffect(()=>{
+  let active=true;
+
+  reload()
+   .then(r=>{if(active)setRows(r);})
+   .catch(e=>{if(active)setError(e.message);})
+   .finally(()=>{if(active)setBusy(false);});
+
+  return ()=>{active=false;};
+ },[reload]);
  async function run(fn){if(lock.current)return;lock.current=true;setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e.message||'Operation not confirmed.');}finally{lock.current=false;setBusy(false);}}
  function select(e,replaceRow=null){const file=e.target.files?.[0];e.target.value='';if(!file||pending||busy||!rows)return;setError('');if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size<1||file.size>3*1024*1024){setError('Select a JPEG, PNG or WebP image up to 3 MiB.');return;}if(replaceRow){
     if(!rows.some(row=>row.id===replaceRow.id))return;
@@ -80,7 +94,7 @@ export default function VendorDraftMediaPanel({productId}){
    });
  }
 
- return <section className="bg-white border rounded-2xl p-6 space-y-4"><div className="flex justify-between gap-3"><div><h2 className="font-bold">Product images</h2><p className="text-xs text-slate-500">Private draft media · JPEG, PNG or WebP · 3 MiB each · 10 maximum</p></div><button type="button" className="border rounded-lg px-3 text-xs" disabled={busy} onClick={()=>run(async()=>setRows(await reload()))}>Refresh</button></div>{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{message&&<p role="status" className="text-sm text-green-700">{message}</p>}{busy&&<p className="text-xs">Processing…</p>}{rows&&<><p className="text-xs">{rows.length}/10 images</p><div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{rows.map(row=><div key={row.id} className="border rounded-xl p-2 space-y-2"><img alt="Product draft image" className="w-full aspect-square object-contain bg-slate-50 rounded" src={`/api/vendor/product-image-preview?${new URLSearchParams({productId,imageId:row.id})}`} loading="lazy"/>{row.is_main?<p className="text-xs font-semibold text-green-700">Primary image</p>:<button type="button" disabled={busy||!!pending} className="text-xs underline" onClick={()=>change(row.id,'primary')}>Set primary</button>}<div className="flex gap-2 flex-wrap">
+ return <section className="bg-white border rounded-2xl p-6 space-y-4"><div className="flex justify-between gap-3"><div><h2 className="font-bold">Product images</h2><p className="text-xs text-slate-500">Private draft media · JPEG, PNG or WebP · 3 MiB each · 10 maximum</p></div><button type="button" className="border rounded-lg px-3 text-xs" disabled={busy} onClick={()=>run(async()=>setRows(await reload()))}>Refresh</button></div>{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{message&&<p role="status" className="text-sm text-green-700">{message}</p>}{busy&&<p className="text-xs">Processing…</p>}{rows&&<><p className="text-xs">{rows.length}/10 images</p><div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{rows.map(row=><div key={row.id} className="border rounded-xl p-2 space-y-2"><CritipickImage width={400} height={400} unoptimized alt="Product draft image" className="w-full aspect-square h-auto object-contain bg-slate-50 rounded" src={`/api/vendor/product-image-preview?${new URLSearchParams({productId,imageId:row.id})}`} loading="lazy"/>{row.is_main?<p className="text-xs font-semibold text-green-700">Primary image</p>:<button type="button" disabled={busy||!!pending} className="text-xs underline" onClick={()=>change(row.id,'primary')}>Set primary</button>}<div className="flex gap-2 flex-wrap">
     <button
       type="button"
       disabled={busy||!!pending||rows[0]?.id===row.id}

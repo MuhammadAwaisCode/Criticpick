@@ -7,9 +7,11 @@ import {
   DollarSign, 
   CheckCircle2, 
   XCircle,
-  Loader2
+  Loader2,
+  Copy,
+  Share2
 } from 'lucide-react';
-import { fetchDirectReferrals } from '@/actions/affiliateActions';
+import { fetchDirectReferrals, fetchAffiliateMasterReferralLink } from '@/actions/affiliateActions';
 
 export default function DirectReferralsPage() {
   const [searchTerm, setSearchTerm] = useState('');
@@ -17,6 +19,64 @@ export default function DirectReferralsPage() {
   const [referrals, setReferrals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [invitationLink, setInvitationLink] = useState('');
+  const [invitationLoading, setInvitationLoading] = useState(true);
+  const [invitationStatus, setInvitationStatus] = useState('');
+
+  useEffect(() => {
+    let active = true;
+
+    fetchAffiliateMasterReferralLink()
+      .then(link => {
+        if (active) setInvitationLink(link || '');
+      })
+      .catch(() => {
+        if (active) setInvitationLink('');
+      })
+      .finally(() => {
+        if (active) setInvitationLoading(false);
+      });
+
+    return () => { active = false; };
+  }, []);
+
+  const copyInvitation = async () => {
+    if (!invitationLink) return;
+
+    try {
+      await navigator.clipboard.writeText(invitationLink);
+      setInvitationStatus('Link copied.');
+    } catch {
+      setInvitationStatus('Unable to copy. Select the link manually.');
+    }
+  };
+
+  const shareInvitation = async () => {
+    if (!invitationLink) return;
+
+    const shareData = {
+      title: 'Join My Affiliate Network',
+      text: 'Register using my referral link and apply to become a Criticpick affiliate.',
+      url: invitationLink
+    };
+
+    setInvitationStatus('');
+
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+      } else {
+        const url = 'https://api.whatsapp.com/send?text=' +
+          encodeURIComponent(shareData.text + ' ' + shareData.url);
+
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setInvitationStatus('Unable to share. Use Copy instead.');
+      }
+    }
+  };
 
   // Dynamic user ID handled inside Server Action
   const affiliateId = 'CURRENT_USER_ID';
@@ -85,7 +145,46 @@ export default function DirectReferralsPage() {
         </div>
 
         <div className="flex items-center gap-2 w-full md:w-auto bg-purple-950/60 border border-purple-700/40 p-1.5 rounded-xl">
-          <p role="status" className="text-xs text-purple-200 px-3 py-2">Sponsor invitation links are unavailable until secure sponsor binding is verified.</p>
+          {invitationLink ? (
+            <div className="min-w-0 w-full space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={invitationLink}
+                  aria-label="Sponsor invitation link"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-white px-2 py-2"
+                />
+                <button
+                  type="button"
+                  onClick={copyInvitation}
+                  className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  onClick={shareInvitation}
+                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Share
+                </button>
+              </div>
+              {invitationStatus && (
+                <p role="status" className="text-xs text-purple-200 px-2">
+                  {invitationStatus}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p role="status" className="text-xs text-purple-200 px-3 py-2">
+              {invitationLoading
+                ? 'Loading invitation link...'
+                : 'Sponsor invitation link unavailable.'}
+            </p>
+          )}
         </div>
       </div>
 

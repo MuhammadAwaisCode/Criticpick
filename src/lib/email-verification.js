@@ -42,7 +42,9 @@ export async function affiliateApplicationStatus(db, account) {
   if (!account?.id || !account.email_confirmed_at || account.profile?.id !== account.id || account.profile.status !== 'active') return null;
   try {
     const { data, error } = await db.from('affiliates').select('id,status').eq('id', account.id).maybeSingle();
-    if (error || !data || data.id !== account.id) return 'unverified';
-    return ['pending', 'rejected', 'approved'].includes(data.status) ? data.status : 'unverified';
+    if (error) return 'unverified';
+    if (data === null) return 'not_found';
+    if (!data || data.id !== account.id) return 'unverified';
+    return ['pending', 'rejected', 'approved', 'suspended'].includes(data.status) ? data.status : 'unverified';
   } catch { return 'unverified'; }
 }

@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -30,7 +31,12 @@ export default function MFAPage() {
         setFactorId(''); setQrCode(''); setKey(null); setShowKey(false); setCode(''); setVerified(false); setBusy(false); setError('Session changed. Start again.');
       } else if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') setVerified(false);
     });
-    return () => { generation.current++; locked.current = false; subscription.unsubscribe(); client.current = null; };
+    return () => {
+      generation.current += 1;
+      locked.current = false;
+      subscription.unsubscribe();
+      client.current = null;
+    };
   }, []);
   async function run(task) {
     if (locked.current || !client.current) return;
@@ -106,7 +112,7 @@ export default function MFAPage() {
           {notice && <p role="status" className="mt-4 text-sm text-gray-700">{notice}</p>}
           {incompleteId && <><p className="mt-4 text-sm text-gray-700">Your authenticator setup is incomplete.</p><button type="button" onClick={restartMFA} disabled={busy} className="mt-6 w-full rounded-lg bg-purple-700 p-3 text-white disabled:opacity-50">Restart MFA setup</button></>}
           {!factorId && !incompleteId && <button type="button" onClick={startMFA} disabled={busy} className="mt-6 w-full rounded-lg bg-purple-700 p-3 text-white disabled:opacity-50">{busy ? 'Processing...' : 'Set Up or Verify MFA'}</button>}
-          {qrCode && <div className="mt-6 text-center"><p className="mb-3 text-sm text-gray-600">Scan this QR code using your authenticator app. Keep it private.</p><img src={qrCode} onError={() => {
+          {qrCode && <div className="mt-6 text-center"><p className="mb-3 text-sm text-gray-600">Scan this QR code using your authenticator app. Keep it private.</p><CritipickImage width={192} height={192} unoptimized loading="eager" src={qrCode} onError={() => {
             setQrCode('');
             setNotice(key ? 'QR image unavailable. Use the manual setup key.' : 'QR image unavailable. Reload to restart this unfinished setup.');
           }} alt="Authenticator enrollment QR code" className="mx-auto h-48 w-48" /></div>}

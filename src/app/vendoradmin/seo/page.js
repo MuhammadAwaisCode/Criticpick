@@ -50,6 +50,16 @@ function validSocialUrl(value, field) {
 export default function SeoSocialPage() {
   const { vendorData, loading: isLoadingVendor, error: vendorError } = useVendor();
 
+  return <SeoSocialContent
+    key={vendorData?.id ?? 'unavailable'}
+    vendorData={vendorData}
+    isLoadingVendor={isLoadingVendor}
+    vendorError={vendorError}
+  />;
+}
+
+function SeoSocialContent({ vendorData, isLoadingVendor, vendorError }) {
+
   const slug = vendorData?.slug;
   const storeUrl =
     typeof slug === 'string' &&
@@ -87,12 +97,18 @@ export default function SeoSocialPage() {
     twitterUrl: '',
   });
 
-  useEffect(() => {
-    if (seo.record?.success) setSeoInfo({
-      metaTitle:'', metaDescription:'', metaKeywords:'', facebookUrl:'', instagramUrl:'',
-      tiktokUrl:'', youtubeUrl:'', twitterUrl:'', ...seo.record.fields,
+  const [previousSeoRecord, setPreviousSeoRecord] = useState(null);
+
+  if (previousSeoRecord !== seo.record) {
+    setPreviousSeoRecord(seo.record);
+    setSeoInfo({
+      metaTitle:'', metaDescription:'', metaKeywords:'',
+      facebookUrl:'', instagramUrl:'', tiktokUrl:'',
+      youtubeUrl:'', twitterUrl:'',
+      ...(seo.record?.success ? seo.record.fields : {})
     });
-  }, [seo.record]);
+    setErrors({});
+  }
 
   const handleChange = (field, value) => {
     setSeoInfo((prev) => ({ ...prev, [field]: value }));

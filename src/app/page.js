@@ -1,11 +1,12 @@
 'use client';
+import CritipickImage from 'next/image';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useSyncExternalStore } from 'react';
 import { Shirt, Brush, Headphones, BookOpen, House, Dumbbell, Puzzle, HeartPulse } from 'lucide-react';
 import Link from 'next/link';
 import { useUser } from '@/context/UserContext';
 import ProductCard from '@/components/ProductCard';
-import { fetchPublicStorefront } from '@/actions/storefrontActions';
+import { fetchPublicStorefront, fetchOfficialStorefront } from '@/actions/storefrontActions';
 
 const panel = 'min-w-0 rounded-lg border border-stone-200 bg-white p-3.5 sm:p-5';
 const heading = 'text-base font-extrabold leading-tight tracking-tight text-stone-900 sm:text-xl';
@@ -27,13 +28,30 @@ const slides = [
   ['Explore the', 'Marketplace', 'Browse products', '/products'],
 ];
 
+function subscribeMotion(callback) {
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  motion.addEventListener('change', callback);
+  return () => motion.removeEventListener('change', callback);
+}
+
+function motionAllowed() {
+  return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function serverMotionAllowed() {
+  return false;
+}
+
 function Hero() {
   const [index, setIndex] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const allowsMotion = useSyncExternalStore(
+    subscribeMotion, motionAllowed, serverMotionAllowed
+  );
+  const [rotation, setPlaying] = useState(null);
+  const playing = rotation ?? allowsMotion;
   const [hovered, setHovered] = useState(false);
   useEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setPlaying(!motion.matches);
     const stop = () => setPlaying(false);
     motion.addEventListener('change', stop);
     return () => motion.removeEventListener('change', stop);
@@ -68,10 +86,10 @@ function Hero() {
               className={control} onClick={() => select(i)}><span className={i === index ? 'h-1.5 w-4 rounded bg-purple-900' : 'h-1.5 w-1.5 rounded-full bg-stone-500'} /></button>)}
             <button type="button" className={control} aria-label="Next slide" onClick={() => select(index + 1)}>›</button>
             <button type="button" data-rotation className={control} aria-label={playing ? 'Pause rotation' : 'Start rotation'}
-              onClick={() => setPlaying(value => !value)}>{playing ? <span aria-hidden="true" className="h-2 w-2 rounded-[1px] bg-current" /> : '▷'}</button>
+              onClick={() => setPlaying(!playing)}>{playing ? <span aria-hidden="true" className="h-2 w-2 rounded-[1px] bg-current" /> : '▷'}</button>
           </div>
         </div>
-        <img src={heroArt[index]} alt="" className="h-32 w-full object-cover object-center sm:h-64 lg:h-72" decoding="async" />
+        <CritipickImage width={1440} height={576} unoptimized loading="eager" src={heroArt[index]} alt="" className="h-32 w-full object-cover object-center sm:h-64 lg:h-72" decoding="async" />
       </div>
     </section>
   );
@@ -221,6 +239,13 @@ function Discovery({ products, loading, error }) {
 }
 
 export default function HomePage() {
+  const [official, setOfficial] = useState({
+    products: [],
+    slug: null,
+    loading: true,
+    error: ''
+  });
+
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -240,6 +265,37 @@ export default function HomePage() {
     load();
     return () => { active = false; };
   }, []);
+  useEffect(() => {
+    let active = true;
+
+    async function loadOfficial() {
+      try {
+        const result = await fetchOfficialStorefront();
+
+        if (!result?.success) {
+          throw Error('Official catalogue unavailable');
+        }
+
+        if (active) setOfficial({
+          products: result.products,
+          slug: result.slug,
+          loading: false,
+          error: ''
+        });
+      } catch {
+        if (active) setOfficial({
+          products: [],
+          slug: null,
+          loading: false,
+          error: 'Catalogue temporarily unavailable.'
+        });
+      }
+    }
+
+    loadOfficial();
+    return () => { active = false; };
+  }, []);
+
   const account = useUser();
   const isGuest = account.role === 'guest' && !account.user && !account.loading && !account.error;
   const featured = products.slice(0, 6);
@@ -273,7 +329,14 @@ export default function HomePage() {
           {isGuest && <><Link href="/signin/customer">Sign in</Link><Link href="/signup/customer">Create account</Link></>}
           <Link href="/customerportal/wishlist">View wishlist</Link>
         </nav>
-        <Shelf title="Criticpick Products" products={featured} message={catalogueMessage} />
+        <Shelf
+          title="Criticpick Products"
+          products={official.products}
+          href={official.slug ? '/store/' + official.slug : '/products'}
+          message={official.loading
+            ? 'Loading the catalogue…'
+            : official.error || 'No products to display yet.'}
+        />
         {featured.length > 0 ? <Shelf title="Featured Products" products={featured} />
           : <section className={panel}><h2 className={heading}>Featured Products</h2>
             <div className="mt-3 flex items-center gap-3 rounded-md bg-stone-50 px-4 py-5">

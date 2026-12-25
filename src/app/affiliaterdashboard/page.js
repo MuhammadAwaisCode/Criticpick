@@ -187,11 +187,11 @@ export default function AffiliateDashboard() {
       <Share2 className="w-4 h-4 text-purple-600" />
       <h3 className="text-sm font-bold text-slate-900">Your Master Referral Link</h3>
       <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
-        <Clock className="w-3 h-3" /> {dashboardData?.attributionDays ? `${dashboardData.attributionDays}-day link validity policy` : 'Referral window unavailable'}
+        <Clock className="w-3 h-3" /> {networkInfo.referralLink ? 'Partner registration' : 'Link unavailable'}
       </span>
     </div>
     <p className="text-xs text-slate-400">
-      {networkInfo.referralLink ? 'Sponsor binding is subject to the approved partner policy.' : 'Master referral link unavailable until registration integration is verified.'}
+      {networkInfo.referralLink ? 'Invite new partners to register and apply for affiliate approval.' : 'Your master referral link is currently unavailable.'}
     </p>
   </div>
 
@@ -220,7 +220,7 @@ export default function AffiliateDashboard() {
         if (!networkInfo.referralLink) return;
         const shareData = {
           title: 'Join My Affiliate Network',
-          text: 'Register using my referral link and start earning commissions!',
+          text: 'Register using my referral link and apply to become a Criticpick affiliate.',
           url: networkInfo.referralLink,
         };
 
@@ -233,7 +233,7 @@ export default function AffiliateDashboard() {
         } else {
           // Fallback for Desktop: Open WhatsApp Share directly
           const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareData.text + " " + shareData.url)}`;
-          window.open(waUrl, '_blank');
+          window.open(waUrl, '_blank', 'noopener,noreferrer');
         }
       }}
       className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"

@@ -1,4 +1,5 @@
 'use client';
+import CritipickImage from 'next/image';
 
 import React, { useState, useEffect } from 'react';
 import { 
@@ -273,7 +274,7 @@ export default function MarketingCampaignsPage() {
 
                       <div className="bg-slate-100 rounded-xl p-2 border border-slate-200/60 overflow-hidden flex items-center justify-center min-h-[120px]">
                         {safeUrl(b.imageUrl) ? (
-                          <img src={safeUrl(b.imageUrl)} alt={textValue(b.title, 'Promotional banner')} referrerPolicy="no-referrer" className="max-w-full h-auto rounded object-cover" />
+                          <CritipickImage width={1200} height={600} unoptimized loading="eager" src={safeUrl(b.imageUrl)} alt={textValue(b.title, 'Promotional banner')} referrerPolicy="no-referrer" className="w-auto max-w-full h-auto rounded object-cover" />
                         ) : (
                           <span className="text-xs text-slate-500">Image unavailable</span>
                         )}

@@ -52,6 +52,20 @@ export default function VerifyEmailForm({ intent }) {
       if (authError) throw authError;
       if (!data?.session || !data?.user?.id) throw new Error('Session not confirmed');
       confirmed = true; setVerified(true); setToken('');
+
+      if (intent === 'affiliate') {
+        const logout = await db.auth.signOut({
+          scope: 'local'
+        });
+
+        if (!logout || logout.error) {
+          throw new Error('Unable to close confirmation session');
+        }
+
+        window.location.replace(signin);
+        return;
+      }
+
       const account = await permissions.getAccount(db);
       const destination = account?.id === data.user.id
         ? await verificationDestination(db, account, intent, permissions) : null;

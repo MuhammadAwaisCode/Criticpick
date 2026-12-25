@@ -85,7 +85,12 @@ export default function SubNav() {
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape); };
   }, []);
-  useEffect(() => { setIsInfoOpen(false); }, [pathname]);
+  const [previousPath, setPreviousPath] = useState(pathname);
+
+  if (previousPath !== pathname) {
+    setPreviousPath(pathname);
+    setIsInfoOpen(false);
+  }
   return (
     <nav aria-label="Information navigation" className="bg-slate-800 text-white p-2 flex flex-wrap sm:flex-nowrap items-center justify-between px-3 sm:px-4 text-sm gap-2 sm:gap-4">
       <div className="relative shrink-0" ref={infoRef}>

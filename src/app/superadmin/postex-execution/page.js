@@ -1,4 +1,5 @@
 import 'server-only';
+import PostexParcelPreparation from './ParcelPreparation';
 import Link from 'next/link';
 import {createClient} from '@/lib/supabase/server';
 import {isUuid} from '@/lib/postex-booking-plans.mjs';
@@ -7,7 +8,8 @@ import {validSnapshot,readRecovery} from '@/lib/postex-execution-read.mjs';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 const messages={MATCH_NOT_CONFIRMED:'No unique match found in the last two Pakistan calendar dates. This does not establish that a booking never occurred.',DUPLICATE_REFERENCE:'Duplicate carrier references require investigation.',DUPLICATE_TRACKING:'Duplicate carrier tracking identifiers require investigation.',LIST_INVALID:'The carrier list could not be validated.',TRACKING_MISMATCH:'Independent tracking lookup did not match the expected reference and COD amount.',CARRIER_RESPONSE_UNVERIFIED:'Carrier response could not be verified.',TOKEN_MISSING:'PostEx server configuration is incomplete.',SNAPSHOT_INVALID:'Proposal snapshot could not be verified.',IDENTITY_MATCHED:'Carrier reference, tracking identifier and COD amount matched. No shipment or payment state was changed.'};
-export default async function Page({searchParams}) {
+export default async function Page({searchParams: queryPromise}) {
+  const searchParams = await queryPromise;
  const id=searchParams?.request;
  let snapshot=null;
  if(isUuid(id))try{const db=await createClient();const {data,error}=await db.rpc('cp_admin_postex_execution_snapshot',{p_request:id});if(!error&&validSnapshot(data,id))snapshot=data;}catch{/* fail closed */}
@@ -30,6 +32,7 @@ export default async function Page({searchParams}) {
     <p>Attempt journal: {snapshot.attempt_state==='no_attempt'?'No attempt recorded':snapshot.attempt_state.replaceAll('_',' ')}</p>
     <p>Booking release: locked.</p>
    </section>
+   <PostexParcelPreparation requestId={id} failed={searchParams?.parcel_error==='1'}/>
    <form method="get" className="space-y-2"><input type="hidden" name="request" value={id}/><button name="check" value="1" className="rounded bg-gray-900 text-white px-4 py-2">Check existing carrier reference</button><p className="text-sm">Read-only lookup. No new parcel is created. A missing match never permits a retry.</p></form>
    {recovery&&<p role="status" className="border rounded p-4">{messages[recovery.reason]??'Carrier response could not be verified.'}</p>}
    <section className="border rounded-lg p-4 space-y-3">
