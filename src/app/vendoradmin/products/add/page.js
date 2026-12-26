@@ -2,6 +2,7 @@
 import CritipickImage from 'next/image';
 
 import { useState, useEffect, useRef } from 'react';
+import {familyError} from '@/lib/product-family.mjs';
 import { validateProductDraft, validateProductImage, adjustImageIndex } from './draft-validation';
 import { listCatalogueCategories } from '@/actions/vendorCatalogueActions';
 import { saveCompleteProduct } from '@/actions/vendorProductEngineActions';
@@ -321,6 +322,8 @@ export default function AddProductPage() {
 
     try{
       if(!pendingSave.current){
+        const problem=familyError(sku.trim(),title.trim());
+        if(problem){setFeedback(problem);return;}
         pendingSave.current={
           requestId:crypto.randomUUID(),
           productId:savedProductId,
@@ -580,7 +583,7 @@ export default function AddProductPage() {
               />
             </div>
             <div>
-              <label className="block text-xs text-gray-600 mb-1">SKU Code</label>
+              <label className="block text-xs text-gray-600 mb-1">SKU Code</label><p className="text-xs text-purple-800">For linked options, use SKUs CPV-MAXX-01, CPV-MAXX-02 and titles Maxx / Black, Maxx / Brown. Use one product per option. Put shared photos after the first image on the lowest SKU. Each option needs approval and checkout terms.</p>
               <input
                 type="text"
                 placeholder="PROD-001"

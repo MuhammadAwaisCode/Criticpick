@@ -1,4 +1,6 @@
 'use client';
+import {galleryFor,heroFor} from '@/lib/product-family.mjs';
+import {useRouter} from 'next/navigation';
 import CritipickImage from 'next/image';
 
 import { useState, useEffect, useRef } from 'react';
@@ -33,9 +35,11 @@ function ProductDetails({ productId }) {
   const { role }=useUser();
   const wishlistLock=useRef(false);
   const [wishlistBusy,setWishlistBusy]=useState(false);
-  const [product, setProduct] = useState(null);
+  const router=useRouter();
+  const [choice,choose]=useState(null);
+  const [base, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [selectedImage, setSelectedImage] = useState(0);
+  const [selectedImage, setSelectedImage] = useState(-1);
   const [quantity, setQuantity] = useState(1);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -50,9 +54,15 @@ function ProductDetails({ productId }) {
     }).catch(() => { if (active) setError('Product details temporarily unavailable.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [productId]);
-  const handleAddToCart = () => {
+  const options=base?.options??[];
+  const selected=choice??options.find(x=>x.id===productId);
+  const product=selected?{...selected,title:selected.name,seller:base.seller}:base;
+  const gallery=base?galleryFor(base,options):[];
+  const hero=product?heroFor(product,gallery,selectedImage):null;
+  const handleAddToCart = (checkout=false) => {
     if (!product || !isHydrated || product.inStock !== true) return;
     const result = addToCart(product,quantity);
+    if(checkout && result.success && result.persisted){router.push('/checkout');return;}
     setNotice(result.success ? (result.persisted ? 'Added to local cart. Price and stock must be verified at checkout.' : 'Added for this session only. Browser storage unavailable.') : result.error);
   };
 
@@ -75,7 +85,7 @@ function ProductDetails({ productId }) {
   }
 
   // ── Product Not Found State ──
-  if (!product || product.id !== productId) {
+  if (!base || base.id !== productId) {
     return (
       <div className="min-h-screen bg-stone-50 py-16 px-4 text-center">
         <div className="max-w-md mx-auto bg-white p-8 rounded-2xl border border-slate-200 shadow-sm">
@@ -110,18 +120,18 @@ function ProductDetails({ productId }) {
           {/* Gallery Section */}
           <div className="min-w-0 space-y-4">
             <div className="aspect-square bg-slate-100 rounded-2xl overflow-hidden border border-slate-200/60 relative">
-              {product.images[selectedImage] && failedImage !== product.images[selectedImage] ? (
+              {hero && failedImage !== hero ? (
                 <button type="button" onClick={() => setZoom(v => !v)} aria-label={zoom ? 'Zoom out' : 'Zoom image'} aria-pressed={zoom} className="w-full h-full overflow-hidden cursor-zoom-in">
-                  <CritipickImage width={800} height={800} unoptimized loading="eager" src={product.images[selectedImage]} alt={product.title} onError={() => setFailedImage(product.images[selectedImage])} className={`w-full h-full object-contain transition-transform ${zoom ? 'scale-150' : ''}`} />
+                  <CritipickImage width={800} height={800} unoptimized loading="eager" src={hero} alt={product.title} onError={() => setFailedImage(hero)} className={`w-full h-full object-contain transition-transform ${zoom ? 'scale-150' : ''}`} />
                 </button>
               ) : <div className="h-full flex items-center justify-center text-sm text-slate-500">Image unavailable</div>}
 
             </div>
 
             {/* Thumbnails */}
-            {product.images.length > 1 && (
+            {gallery.length >= (options.length ? 1 : 2) && (
               <div className="flex gap-3 overflow-x-auto pb-1">
-                {product.images.map((img, idx) => (
+                {gallery.map((img, idx) => (
                   <button
                     key={idx}
                     aria-label={`Show product image ${idx + 1}`} aria-pressed={selectedImage === idx}
@@ -174,6 +184,22 @@ function ProductDetails({ productId }) {
                 </div>
               )}
 
+               {options.length>0 && (
+                <div>
+                  <p aria-live="polite" className="text-sm font-semibold mb-3">{product.label} · {product.sku}</p>
+                  <div className="flex gap-2 flex-wrap">
+                    {options.map(item=>(
+                      <button key={item.id} type="button" aria-pressed={item.id===product.id}
+                        disabled={!item.inStock && item.id!==product.id}
+                        onClick={()=>{choose(item);setSelectedImage(-1);setQuantity(1);setFailedImage(null);setNotice('');setZoom(false);}}
+                        className="border rounded-lg p-2 text-xs max-w-32 break-words aria-pressed:ring-2 aria-pressed:ring-purple-600 disabled:opacity-50">
+                        <CritipickImage width={48} height={48} unoptimized src={item.image} alt="" className="mx-auto object-contain h-12" />
+                        {item.label}{!item.inStock?' · Sold out':''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {/* Price */}
               <div className="flex items-baseline gap-3 pt-2">
                 <span className="text-3xl font-extrabold text-slate-900">
@@ -218,9 +244,11 @@ function ProductDetails({ productId }) {
             {/* Action Buttons */}
             <div className="space-y-3 pt-4 border-t border-slate-100">
               <div className="grid grid-cols-1 gap-3">
-                <button type="button" onClick={handleAddToCart} disabled={!isHydrated || product.inStock !== true} className="w-full py-3.5 px-4 rounded-xl font-semibold flex items-center justify-center gap-2 shadow-md bg-purple-800 text-white disabled:opacity-50">
+                <button type="button" onClick={()=>handleAddToCart()} disabled={!isHydrated || product.inStock !== true} className="w-full py-3.5 px-4 rounded-xl font-semibold flex items-center justify-center gap-2 shadow-md bg-purple-800 text-white disabled:opacity-50">
                   <FiShoppingBag className="w-5 h-5" /> Add to Cart
                 </button>
+                {options.length>0 && <button type="button" disabled={!isHydrated||!product.inStock}
+                  onClick={()=>handleAddToCart(true)} className="w-full rounded-xl border border-purple-800 text-purple-800 py-3 disabled:opacity-50">Buy now · Review cart</button>}
                 {role==='customer'&&<button type="button" onClick={handleWishlist} disabled={wishlistBusy} className="w-full py-3 border border-purple-200 rounded-xl text-purple-700 font-semibold disabled:opacity-50">Save to Wishlist</button>}
 
               </div>

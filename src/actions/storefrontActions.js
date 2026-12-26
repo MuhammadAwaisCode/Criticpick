@@ -2,10 +2,25 @@
 import {publicCatalogueClient} from '@/lib/public-catalogue-client';
 import {isPublicUuid,normalizePublicPage,normalizePublicProduct} from '@/lib/public-catalogue-data';
 const fail=()=>({success:false,error:'Catalogue could not be loaded. Please retry.'});
+async function grouped(page){
+ const ids=page.products.map(p=>p.id);
+ if(!ids.length)return page;
+ const {data,error}=await publicCatalogueClient().rpc('cp_public_family_keys_v1',{p_ids:ids});
+ if(error||!data)return page;
+ const seen=new Set();
+ const products=[];
+ for(const p of page.products){
+   const key=isPublicUuid(data[p.id])?data[p.id]:p.id;
+   if(seen.has(key))continue;
+   seen.add(key);
+   products.push({...p,familyKey:key});
+ }
+ return {...page,products};
+}
 export async function fetchPublicStorefront(after=null){
  if(after!==null&&!isPublicUuid(after))return fail();
  try{const {data,error}=await publicCatalogueClient().rpc('cp_public_storefront',{p_product_id:null,p_after:after});
- if(error)return fail();return {success:true,...normalizePublicPage(data)};}catch{return fail();}
+ if(error)return fail();return {success:true,...await grouped(normalizePublicPage(data))};}catch{return fail();}
 }
 export async function fetchPublicProduct(id){
  if(!isPublicUuid(id))return {success:true,product:null};
@@ -16,6 +31,15 @@ export async function fetchPublicProduct(id){
 
  if (product?.id !== id) return fail();
 
+ const family=await publicCatalogueClient().rpc('cp_public_family_v1',{p_id:id});
+ const options=[];
+ if(!family.error && Array.isArray(family.data) && family.data.length<=100){
+   for(const row of family.data){
+     const item=normalizePublicProduct(row);
+     if(!item || typeof row.label!=='string'||typeof row.sku!=='string')return fail();
+     options.push({...item,label:row.label,sku:row.sku});
+   }
+ }
  const seller = data[0].seller;
 
  if (seller !== null && (
@@ -36,6 +60,7 @@ export async function fetchPublicProduct(id){
    success: true,
    product: {
      ...product,
+     options: options.some(x=>x.id===id)?options:[],
      seller: seller === null ? null : {
        name: seller.name,
        slug: seller.slug
@@ -70,7 +95,7 @@ export async function fetchOfficialStorefront() {
     return {
       success: true,
       slug,
-      ...normalizePublicPage(data.products)
+      ...await grouped(normalizePublicPage(data.products))
     };
   } catch {
     return fail();

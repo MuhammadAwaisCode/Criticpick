@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {galleryFor,heroFor,familyError} from '../src/lib/product-family.mjs';
+import {addDraft,restoreCart} from '../src/lib/cart-draft.js';
+import {normalizePublicProduct} from '../src/lib/public-catalogue-data.js';
+const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
+assert.equal(familyError('CPV-MX-01','Hair / Black'),'');
+assert.ok(familyError('CPV-MX-02','Hair'));
+const [a,b]=[1,2].map(i=>normalizePublicProduct({id:id(i),name:'Hair / '+i,price:100*i,currency:'PKR',in_stock:true,image_ids:i===1?[1,2,3,4].map(id):[id(5)]}));
+const gallery=galleryFor(b,[a,b]);
+assert.deepEqual(gallery,a.images.slice(1));
+assert.equal(heroFor(b,gallery,-1),b.image);
+assert.equal(heroFor(a,gallery,1),heroFor(b,gallery,1));
+assert.deepEqual(galleryFor(a,[]),a.images);
+const items=addDraft(addDraft([],a,1).items,b,2).items;
+assert.deepEqual(restoreCart(JSON.stringify(items)).map(x=>[x.id,x.price,x.quantity]),[[a.id,100,1],[b.id,200,2]]);
+assert.equal(addDraft(items,{...b,inStock:false},1).success,false);
+console.log('PASS gallery, SKU, separate cart lines, persistence and unavailable stock');

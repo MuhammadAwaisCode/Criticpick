@@ -109,6 +109,7 @@ export default function BulkProductsPage(){
     </div>
 
     <div className="bg-purple-50 rounded-xl p-4 text-xs text-purple-900 space-y-2">
+     <p>For linked options, use SKUs CPV-MAXX-01, CPV-MAXX-02 and titles Maxx / Black, Maxx / Brown. Use one product per option. Put shared photos after the first image on the lowest SKU. Each option needs approval and checkout terms.</p>
      <p>Match image filenames exactly with the CSV. Separate multiple filenames using |.</p>
      <p>Use an active category slug and enter weight in kg or g.</p>
      <p>Imported products remain unpublished until administrator approval.</p>

@@ -1,3 +1,4 @@
+import {familyError} from './product-family.mjs';
 const HEADERS=['title','sku','slug','category_slug','description','price','compare_price','weight','weight_unit','stock','low_stock_threshold','image_files'];
 const MAX_ROWS=50;
 export const templateCsv=HEADERS.join(',')+'\n';
@@ -46,13 +47,14 @@ export function prepareRows(csv,categories,files){
  return parseCsv(csv).map((r,i)=>{
   const row=i+2;const bad=message=>fail('Row '+row+': '+message);
   if(!clean(r.title,255)||!clean(r.sku,100)||/[\r\n\t]/.test(r.title+r.sku)||!slug(r.slug)||!slug(r.category_slug)||!clean(r.description,20000,false))bad('Invalid title, SKU, slug, category or description.');
+  if(familyError(r.sku,r.title))bad(familyError(r.sku,r.title));
   if(skus.has(r.sku.toLowerCase())||slugs.has(r.slug))bad('Duplicate SKU or slug in this batch.');
   skus.add(r.sku.toLowerCase());slugs.add(r.slug);
   const matches=categories.filter(c=>c.slug===r.category_slug&&uuid(c.id));
   if(matches.length!==1)bad('Category slug must match exactly one active category.');
   if(!money(r.price)||(r.compare_price!==''&&(!money(r.compare_price)||Number(r.compare_price)<Number(r.price))))bad('Invalid PKR price or compare price.');
   if(!weight(r.weight)||!['kg','g'].includes(r.weight_unit))bad('Enter actual product weight in kg or g.');
-  if(!qty(r.stock)||!qty(r.low_stock_threshold)||Number(r.stock)<=0)bad('Stock must be a positive whole number; threshold must be nonnegative.');
+  if(!qty(r.stock)||!qty(r.low_stock_threshold))bad('Stock and threshold must be nonnegative whole numbers.');
   const names=r.image_files.split('|').map(s=>s.trim());
   if(names.length<1||names.length>10||new Set(names).size!==names.length||names.some(n=>!n||/[\\/\r\n]/.test(n)))bad('Select 1–10 exact image filenames separated by |.');
   const images=names.map(name=>{

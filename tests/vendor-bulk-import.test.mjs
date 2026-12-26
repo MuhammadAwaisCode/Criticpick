@@ -6,6 +6,21 @@ const csv=templateCsv+'Sample,SKU-1,sample,hair-care,"Description, with ""quotes
 assert.equal(parseCsv(csv)[0].description,'Description, with "quotes"');
 const [row]=prepareRows(csv,cat,files);
 assert.equal(row.stock,50);assert.equal(row.core.categoryId,id);
+
+const [zeroRow]=prepareRows(csv.replace(',50,5,',',0,0,'),cat,files);
+assert.equal(zeroRow.stock,0);
+assert.equal(zeroRow.threshold,0);
+
+for(const invalid of ['-1','1.5','','2147483648']){
+  assert.throws(
+    ()=>prepareRows(csv.replace(',50,5,',','+invalid+',5,'),cat,files),
+    /Stock/
+  );
+  assert.throws(
+    ()=>prepareRows(csv.replace(',50,5,',',50,'+invalid+','),cat,files),
+    /Stock/
+  );
+}
 assert.throws(()=>prepareRows(csv.replace('hair-care','missing'),cat,files),/Category/);
 assert.throws(()=>prepareRows(csv,cat,[]),/Missing/);
 assert.throws(()=>prepareRows(csv.replace(',3500,',',0,'),cat,files),/price/);
@@ -25,4 +40,13 @@ assert.equal((await importRow(row,api)).state,'ready');
 assert.equal(requests[0],requests[1]);assert.equal(images[0],images[1]);assert.equal(stockWrites,1);
 inventory={...inventory,stock:49};assert.equal((await importRow(row,api)).state,'review');assert.equal(stockWrites,1);
 let calls=0;assert.equal((await importRow(row,{...api,image:async()=>({success:false}),inventory:async()=>{calls++;}})).state,'review');assert.equal(calls,0);
+inventory={inventory_exists:false};
+const beforeZeroStockWrites=stockWrites;
+
+assert.equal((await importRow(zeroRow,api)).state,'ready');
+assert.equal(inventory.stock,0);
+assert.equal(inventory.low_stock_threshold,0);
+assert.equal((await importRow(zeroRow,api)).state,'ready');
+assert.equal(stockWrites,beforeZeroStockWrites+1);
+
 console.log('PASS: CSV validation, duplicate prevention, stable retry IDs, image failure handling, stock preservation');

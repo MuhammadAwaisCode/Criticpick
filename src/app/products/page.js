@@ -51,7 +51,7 @@ function ProductsInner() {
     if(!next||moreBusy)return;
     setMoreBusy(true);setMoreError('');
     try{const r=await fetchPublicStorefront(next);if(!r.success)throw new Error();
-      setProducts(old=>{const seen=new Set(old.map(p=>p.id));return [...old,...r.products.filter(p=>!seen.has(p.id))];});setNext(r.next);
+      setProducts(old=>{const seen=new Set(old.map(p=>p.familyKey??p.id));return [...old,...r.products.filter(p=>!seen.has(p.familyKey??p.id))];});setNext(r.next);
     }catch{setMoreError('Could not load more products. Please retry.');}finally{setMoreBusy(false);}
   }
   // ── Read URL params ──────────────────────────────────────────────────────
