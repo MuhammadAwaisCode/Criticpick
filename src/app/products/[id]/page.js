@@ -190,7 +190,7 @@ function ProductDetails({ productId }) {
                   <div className="flex gap-2 flex-wrap">
                     {options.map(item=>(
                       <button key={item.id} type="button" aria-pressed={item.id===product.id}
-                        disabled={!item.inStock && item.id!==product.id}
+
                         onClick={()=>{choose(item);setSelectedImage(-1);setQuantity(1);setFailedImage(null);setNotice('');setZoom(false);}}
                         className="border rounded-lg p-2 text-xs max-w-32 break-words aria-pressed:ring-2 aria-pressed:ring-purple-600 disabled:opacity-50">
                         <CritipickImage width={48} height={48} unoptimized src={item.image} alt="" className="mx-auto object-contain h-12" />

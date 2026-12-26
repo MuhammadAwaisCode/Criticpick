@@ -6,7 +6,7 @@ import Link from 'next/link';
 import {createClient} from '@/lib/supabase/client';
 import {isUuid} from '@/lib/vendor-catalogue-input';
 const button='rounded-lg border px-3 py-2 text-sm disabled:opacity-50';
-const checks={vendor_valid:'Active vendor',category_valid:'Active category',currency_valid:'Active PKR currency',details_valid:'Product information',inventory_valid:'Available stock',images_valid:'Registered and server-validated images'};
+const checks={vendor_valid:'Active vendor',category_valid:'Active category',currency_valid:'Active PKR currency',details_valid:'Product information',inventory_valid:'Inventory recorded and valid',images_valid:'Registered and server-validated images'};
 export default function ProductPublication(){
  const [rows,setRows]=useState(null),[next,setNext]=useState(null),[detail,setDetail]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(true);
  const db=useRef(null),lock=useRef(true);
