@@ -440,7 +440,7 @@ export default function TopNav() {
         />
 
         <span className="text-lg sm:text-xl font-bold italic">
-          Criticpick
+          Criticpick MarketPlace
         </span>
       </Link>
 

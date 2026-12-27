@@ -112,6 +112,7 @@ export default function BulkProductsPage(){
      <p>For linked options, use SKUs CPV-MAXX-01, CPV-MAXX-02 and titles Maxx / Black, Maxx / Brown. Use one product per option. Put shared photos after the first image on the lowest SKU. Each option needs approval and checkout terms.</p>
      <p>Match image filenames exactly with the CSV. Separate multiple filenames using |.</p>
      <p>Use an active category slug and enter weight in kg or g.</p>
+     <p>The youtube_url column is optional. Only public videos from the official CriticPick YouTube channel are accepted during import.</p>
      <p>Imported products remain unpublished until administrator approval.</p>
     </div>
 
@@ -163,7 +164,7 @@ export default function BulkProductsPage(){
       <table className="w-full text-xs text-left">
        <thead className="bg-slate-50 text-slate-600">
         <tr>
-         {['SKU','Product','Price','Stock','Images','Result'].map(t=>(
+         {['SKU','Product','Price','Stock','Images','Video','Result'].map(t=>(
           <th key={t} className="p-4 whitespace-nowrap">{t}</th>
          ))}
         </tr>
@@ -176,6 +177,9 @@ export default function BulkProductsPage(){
           <td className="p-4 whitespace-nowrap">PKR {r.core.price}</td>
           <td className="p-4">{r.stock}</td>
           <td className="p-4">{r.images.length}</td>
+          <td className="p-4">
+           {r.core.youtubeUrl?'Provided':'—'}
+          </td>
           <td className="p-4">
            <span className={
             results[r.row]?.state==='ready'

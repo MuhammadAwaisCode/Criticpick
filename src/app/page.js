@@ -186,14 +186,12 @@ function Shelf({ title, products = [], href = '/products', message = 'No items t
     ? <ScrollableProductRow title={title} products={products} seeAllHref={href} />
     : <section className={panel}><h2 className={heading}>{title}</h2><EmptyState>{message}</EmptyState></section>;
 }
-
 const directoryStyles = {
   stores: ['grid-cols-2 sm:grid-cols-3', 'border-t-4 border-t-purple-200 p-3', 'fas fa-store'],
   brands: ['grid-cols-3 sm:grid-cols-4', 'grid min-h-16 place-content-center text-center', 'fas fa-tag'],
   creators: ['sm:grid-cols-3', 'flex items-center gap-3 p-3', 'far fa-user-circle'],
   articles: ['grid-cols-2 md:grid-cols-4', 'overflow-hidden', 'far fa-newspaper'],
 };
-
 function Directory({ title, kind, entries = [] }) {
   const [columns, layout, icon] = directoryStyles[kind];
   return (
@@ -211,7 +209,6 @@ function Directory({ title, kind, entries = [] }) {
     </section>
   );
 }
-
 function Advertisement({ google = false, side = false, compact = false }) {
   const style = google ? 'border-dashed bg-white text-stone-700' : side
     ? 'bg-purple-950 text-white lg:min-h-44' : compact ? 'bg-stone-800 text-white' : 'bg-[#f5e4ea] text-purple-950';

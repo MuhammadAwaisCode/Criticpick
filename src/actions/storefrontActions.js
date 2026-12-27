@@ -17,9 +17,12 @@ async function grouped(page){
  }
  return {...page,products};
 }
-export async function fetchPublicStorefront(after=null){
+export async function fetchPublicStorefront(after=null, category='All'){
+ if(typeof category!=='string'||!category.trim()||category.length>100)return fail();
  if(after!==null&&!isPublicUuid(after))return fail();
- try{const {data,error}=await publicCatalogueClient().rpc('cp_public_storefront',{p_product_id:null,p_after:after});
+ try{const {data,error}=category==='All'
+   ? await publicCatalogueClient().rpc('cp_public_storefront',{p_product_id:null,p_after:after})
+   : await publicCatalogueClient().rpc('cp_public_category_page_v1',{p_category:category,p_after:after});
  if(error)return fail();return {success:true,...await grouped(normalizePublicPage(data))};}catch{return fail();}
 }
 export async function fetchPublicProduct(id){

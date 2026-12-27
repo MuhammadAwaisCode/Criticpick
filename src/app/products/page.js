@@ -19,7 +19,14 @@ const PAGE_SIZE = 12;
 // ---------------------------------------------------------------------------
 // Inner component — wrapped in <Suspense> for useSearchParams() support
 // ---------------------------------------------------------------------------
-function ProductsInner() {
+function CategoryRoute() {
+  const params = useSearchParams();
+  const value = (params.get('category') || '').trim().slice(0,100);
+  const category = /^(beauty|beauty & personal care)$/i.test(value) ? 'Beauty' : value || 'All';
+  return <ProductsInner key={category} activeCategory={category} />;
+}
+
+function ProductsInner({ activeCategory }) {
   const searchParams     = useSearchParams();
   const router           = useRouter();
 
@@ -38,19 +45,19 @@ function ProductsInner() {
 
   useEffect(() => {
     let active = true;
-    fetchPublicStorefront().then(result => {
+    fetchPublicStorefront(null, activeCategory).then(result => {
       if (!active) return;
       if (result?.success) {setProducts(result.products);setNext(result.next);}
       else setError('Catalogue temporarily unavailable.');
     }).catch(() => { if (active) setError('Catalogue temporarily unavailable.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [activeCategory]);
 
   async function loadMoreRows(){
     if(!next||moreBusy)return;
     setMoreBusy(true);setMoreError('');
-    try{const r=await fetchPublicStorefront(next);if(!r.success)throw new Error();
+    try{const r=await fetchPublicStorefront(next, activeCategory);if(!r.success)throw new Error();
       setProducts(old=>{const seen=new Set(old.map(p=>p.familyKey??p.id));return [...old,...r.products.filter(p=>!seen.has(p.familyKey??p.id))];});setNext(r.next);
     }catch{setMoreError('Could not load more products. Please retry.');}finally{setMoreBusy(false);}
   }
@@ -59,8 +66,7 @@ function ProductsInner() {
   const urlCategory = (searchParams.get('category') || '').trim();
   const urlSort     = (searchParams.get('sort')     || '').trim();
 
-  const activeCategory = urlCategory.slice(0,100) || 'All';
-  const categories = [...new Set([...CATEGORY_FILTERS, ...products.map(p => p.category).filter(Boolean), activeCategory])];
+  const categories = [...new Set([...CATEGORY_FILTERS, ...products.map(p => p.category).filter(name => name && !/^beauty & personal care$/i.test(name)), activeCategory])];
 
   const sortBy = SORT_OPTIONS.some(o => o.value === urlSort)
     ? urlSort
@@ -82,11 +88,6 @@ function ProductsInner() {
   const filteredProducts = useMemo(() => {
     let list = products;
 
-    // Category filter
-    if (activeCategory !== 'All') {
-      list = list.filter((p) => p.category.toLowerCase() === activeCategory.toLowerCase());
-    }
-
     // Free-text search
     if (urlQuery) {
       list = list.filter(
@@ -106,7 +107,7 @@ function ProductsInner() {
       default: break;
     }
     return sorted;
-  }, [products, activeCategory, urlQuery, sortBy]);
+  }, [products, urlQuery, sortBy]);
 
   const visibleProducts = filteredProducts.slice(0, visibleCount);
   const hasMore         = visibleCount < filteredProducts.length;
@@ -309,7 +310,7 @@ export default function ProductsPage() {
         </div>
       }
     >
-      <ProductsInner />
+      <CategoryRoute />
     </Suspense>
   );
 }

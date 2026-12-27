@@ -4,6 +4,8 @@
 import {createClient} from '@/lib/supabase/server';
 import {getAccount,getVendorStatus} from '@/lib/permissions.js';
 import {draftInput,isUuid} from '@/lib/vendor-catalogue-input';
+import {parseYoutubeVideoId,isYoutubeVideoId} from '@/lib/product-video.mjs';
+import {verifyAndRegisterProductVideo} from '@/lib/verified-product-video';
 
 const fail=(error,rejected=false)=>({
   success:false,error,rejected
@@ -31,9 +33,28 @@ function optionalNumber(value,places,max){
 
 export async function saveCompleteProduct(input){
   let params;
+  let videoId=null;
+  let useVideoSave=false;
 
   try{
     const core=draftInput(input);
+
+    if(input.youtubeUrl!==undefined){
+      if(typeof input.youtubeUrl!=='string'||
+         input.youtubeUrl.length>500){
+        throw Error('Invalid YouTube URL.');
+      }
+
+      if(input.youtubeUrl.trim()){
+        videoId=parseYoutubeVideoId(input.youtubeUrl);
+
+        if(!videoId){
+          throw Error('Enter a valid CriticPick YouTube video URL.');
+        }
+      }
+
+      useVideoSave=Boolean(videoId||core.p_product_id);
+    }
 
     if(
       !isUuid(input.requestId)||
@@ -130,15 +151,28 @@ export async function saveCompleteProduct(input){
       );
     }
 
+    if(videoId){
+      const verification=await verifyAndRegisterProductVideo(videoId);
+
+      if(!verification.ok){
+        return fail(verification.message,verification.rejected);
+      }
+    }
+
     const {data,error}=await db.rpc(
-      'cp_save_complete_product',params
+      useVideoSave
+        ?'cp_save_complete_product_v2'
+        :'cp_save_complete_product',
+      useVideoSave
+        ?{...params,p_youtube_video_id:videoId}
+        :params
     );
 
     if(error){
       const rejected=[
         'P0001','40001','42501',
         '23505','23514','23502',
-        '23503','22003','22P02'
+        '23503','22003','22023','22P02'
       ].includes(error.code);
 
       return fail(
@@ -178,7 +212,8 @@ export async function saveCompleteProduct(input){
       if(
         current.error||
         current.data?.product?.id!==data.product_id||
-        current.data?.revision!==data.revision
+        current.data?.revision!==data.revision||
+        (useVideoSave&&current.data?.youtube_video_id!==videoId)
       ){
         return fail(
           'Product may already be saved. Check your product list.'
@@ -225,6 +260,8 @@ export async function getCompleteProduct(productId){
       data?.product?.id!==productId||
       data.product.currency!=='PKR'||
       data.product.is_approved!==false||
+      (data.youtube_video_id!==null&&
+       !isYoutubeVideoId(data.youtube_video_id))||
       !Number.isSafeInteger(data.revision)||
       data.revision<0||
       (data.revision===0&&data.details!==null)||
@@ -245,6 +282,7 @@ export async function getCompleteProduct(productId){
       success:true,
       product:data.product,
       details:data.details,
+      youtubeVideoId:data.youtube_video_id,
       revision:data.revision
     };
 

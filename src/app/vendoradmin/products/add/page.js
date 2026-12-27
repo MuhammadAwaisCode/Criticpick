@@ -1,4 +1,5 @@
 'use client';
+import CategorySelector from '@/components/CategorySelector';
 import CritipickImage from 'next/image';
 
 import { useState, useEffect, useRef } from 'react';
@@ -293,6 +294,8 @@ export default function AddProductPage() {
     }
   };
 
+  const [youtubeUrl,setYoutubeUrl]=useState('');
+
   const clearDraft = () => {
     if(pendingSave.current){
       setFeedback('Resolve pending save first.');
@@ -303,6 +306,7 @@ export default function AddProductPage() {
     setSavedProductId(null); setRevision(0); setVariantRevision(0); setSlug(''); setUploadStarted(false);
     urls.current.forEach(url => URL.revokeObjectURL(url));
     urls.current.clear();
+    setYoutubeUrl('');
     setTitle(''); setTaxonomy(''); setDescription(''); setCrossBorder(false);
     setPrice(''); setComparePrice(''); setSku(''); setStock(''); setWeight(''); setWeightUnit('kg');
     setDimLength(''); setDimWidth(''); setDimHeight(''); setTags([]); setTagInput(''); setMetaKeywords('');
@@ -335,6 +339,7 @@ export default function AddProductPage() {
           sku,
           slug,
           comparePrice,
+          youtubeUrl,
           tags:[...tags],
           metaKeywords,
           crossBorder,
@@ -459,17 +464,7 @@ export default function AddProductPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-1">
-                TAXONOMY GROUP
-              </label>
-              <select
-                value={taxonomy}
-                onChange={(e) => setTaxonomy(e.target.value)}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-black"
-              >
-                <option value="">Select category</option>
-                {categories?.success && categories.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
-              </select>
+              <CategorySelector rows={categories?.success ? categories.categories : []} value={taxonomy} onSelect={setTaxonomy} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-black" />
             </div>
           </div>
 
@@ -491,6 +486,21 @@ export default function AddProductPage() {
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-black"
             />
           </div>
+
+          <label className="block text-xs font-semibold text-gray-600">
+            Official YouTube Video (Optional)
+            <input
+              type="url"
+              maxLength={500}
+              value={youtubeUrl}
+              onChange={e=>setYoutubeUrl(e.target.value)}
+              placeholder="https://youtu.be/..."
+              className="block w-full border rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
+          <p className="text-xs text-gray-500">
+            Only public videos from the official CriticPick channel are accepted.
+          </p>
 
           {/* Cross Border Distribution Switch */}
           <div className="flex justify-between items-center pt-2 border-t">

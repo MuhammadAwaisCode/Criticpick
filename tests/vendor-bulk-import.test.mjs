@@ -2,10 +2,43 @@ import {strict as assert} from 'node:assert';
 import {templateCsv,parseCsv,prepareRows,importRow,stableUuid} from '../src/lib/vendor-bulk-import.mjs';
 const id='10000000-0000-4000-8000-000000000001';
 const cat=[{id,slug:'hair-care'}],files=[{name:'a.webp',type:'image/webp',size:100}];
-const csv=templateCsv+'Sample,SKU-1,sample,hair-care,"Description, with ""quotes""",3500,,1,kg,50,5,a.webp\n';
+const csv=templateCsv+'Sample,SKU-1,sample,hair-care,"Description, with ""quotes""",3500,,1,kg,50,5,a.webp,\n';
 assert.equal(parseCsv(csv)[0].description,'Description, with "quotes"');
 const [row]=prepareRows(csv,cat,files);
 assert.equal(row.stock,50);assert.equal(row.core.categoryId,id);
+
+const legacyCsv=csv
+  .replace(',youtube_url\n','\n')
+  .replace(',a.webp,\n',',a.webp\n');
+
+const [legacyRow]=prepareRows(legacyCsv,cat,files);
+
+assert.deepEqual(legacyRow.core,row.core);
+
+assert.equal(
+  await stableUuid('criticpick-bulk-core-v1:'+JSON.stringify(legacyRow.core)),
+  await stableUuid('criticpick-bulk-core-v1:'+JSON.stringify(row.core))
+);
+
+const videoCsv=csv.replace(
+  'a.webp,\n',
+  'a.webp,https://youtu.be/a6SK46P-b3c\n'
+);
+
+const [videoRow]=prepareRows(videoCsv,cat,files);
+
+assert.equal(
+  videoRow.core.youtubeUrl,
+  'https://www.youtube.com/watch?v=a6SK46P-b3c'
+);
+
+assert.throws(
+  ()=>prepareRows(
+    videoCsv.replace('https://youtu.be/','https://invalid.example/'),
+    cat,files
+  ),
+  /YouTube/
+);
 
 const [zeroRow]=prepareRows(csv.replace(',50,5,',',0,0,'),cat,files);
 assert.equal(zeroRow.stock,0);

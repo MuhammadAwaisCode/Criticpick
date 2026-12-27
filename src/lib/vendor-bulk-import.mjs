@@ -1,5 +1,7 @@
 import {familyError} from './product-family.mjs';
-const HEADERS=['title','sku','slug','category_slug','description','price','compare_price','weight','weight_unit','stock','low_stock_threshold','image_files'];
+import {parseYoutubeVideoId} from './product-video.mjs';
+const LEGACY_HEADERS=['title','sku','slug','category_slug','description','price','compare_price','weight','weight_unit','stock','low_stock_threshold','image_files'];
+const HEADERS=[...LEGACY_HEADERS,'youtube_url'];
 const MAX_ROWS=50;
 export const templateCsv=HEADERS.join(',')+'\n';
 const fail=message=>{throw new Error(message);};
@@ -30,7 +32,12 @@ export function parseCsv(text){
  if(cell||row.length||closed)line();
  if(records.length<2)fail('Add at least one product row below the header.');
  const h=records.shift().map(x=>x.trim());
- if(h.length!==HEADERS.length||new Set(h).size!==h.length||HEADERS.some(x=>!h.includes(x)))fail('Use the provided CSV template headers.');
+ if(
+    ![LEGACY_HEADERS.length,HEADERS.length].includes(h.length)||
+    new Set(h).size!==h.length||
+    LEGACY_HEADERS.some(x=>!h.includes(x))||
+    h.some(x=>!HEADERS.includes(x))
+ )fail('Use the provided CSV template headers.');
  return records.map((r,i)=>{
   if(r.length!==h.length)fail('Row '+(i+2)+': incorrect number of columns.');
   return Object.fromEntries(h.map((key,j)=>[key,r[j].trim()]));
@@ -55,6 +62,16 @@ export function prepareRows(csv,categories,files){
   if(!money(r.price)||(r.compare_price!==''&&(!money(r.compare_price)||Number(r.compare_price)<Number(r.price))))bad('Invalid PKR price or compare price.');
   if(!weight(r.weight)||!['kg','g'].includes(r.weight_unit))bad('Enter actual product weight in kg or g.');
   if(!qty(r.stock)||!qty(r.low_stock_threshold))bad('Stock and threshold must be nonnegative whole numbers.');
+  let youtubeUrl='';
+
+  if(r.youtube_url){
+   const id=parseYoutubeVideoId(r.youtube_url);
+
+   if(!id)bad('Invalid YouTube video URL.');
+
+   youtubeUrl='https://www.youtube.com/watch?v='+id;
+  }
+
   const names=r.image_files.split('|').map(s=>s.trim());
   if(names.length<1||names.length>10||new Set(names).size!==names.length||names.some(n=>!n||/[\\/\r\n]/.test(n)))bad('Select 1–10 exact image filenames separated by |.');
   const images=names.map(name=>{
@@ -65,7 +82,8 @@ export function prepareRows(csv,categories,files){
   return {row,sku:r.sku,stock:Number(r.stock),threshold:Number(r.low_stock_threshold),images,core:{
    productId:null,revision:0,title:r.title,categoryId:matches[0].id,description:r.description,price:r.price,sku:r.sku,slug:r.slug,
    comparePrice:r.compare_price,tags:[],metaKeywords:'',crossBorder:false,weight:r.weight,weightUnit:r.weight_unit,
-   dimLength:'',dimWidth:'',dimHeight:''
+   dimLength:'',dimWidth:'',dimHeight:'',
+   ...(youtubeUrl?{youtubeUrl}:{})
   }};
  });
 }
