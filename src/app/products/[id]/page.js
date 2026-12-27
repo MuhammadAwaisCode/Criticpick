@@ -212,9 +212,30 @@ function ProductDetails({ productId }) {
                 )}
               </div>
 
-              <p className="text-sm text-slate-600 leading-relaxed border-t border-slate-100 pt-4">
-                {product.description || 'Description unavailable.'}
-              </p>
+              <div className="space-y-4 text-sm text-slate-600 leading-relaxed border-t border-slate-100 pt-4">
+                {(product.description || 'Description unavailable.').trim()
+                  .split(/\r?\n(?:[ \t]*\r?\n)+/).filter(Boolean).map((block, index) => {
+                    const [first, ...lines] = block.split(/\r?\n/);
+                    const heading = /^[A-Z][A-Z0-9 &'’/–-]{2,79}$/.test(first.trim())
+                      || /^(How to use|Box contents|Ingredients|Warnings|Storage|Frequently asked questions|اکثر پوچھے گئے سوالات اور استعمال)$/i.test(first.trim());
+
+                    return (
+                      <div key={index} className="space-y-1.5">
+                        {heading && (
+                          <h2 dir="auto" className="text-base font-semibold text-slate-900">
+                            {first}
+                          </h2>
+                        )}
+
+                        {(!heading || lines.length > 0) && (
+                          <p dir="auto" className="whitespace-pre-line break-words">
+                            {heading ? lines.join('\n') : block}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
 
               {/* Quantity Selection */}
               <div className="pt-2">
