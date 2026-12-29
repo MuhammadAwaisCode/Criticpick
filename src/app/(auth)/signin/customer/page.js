@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import { getAccount, isActiveCustomer } from '@/lib/permissions.js';
 import {
   Mail,
@@ -42,6 +43,8 @@ export default function CustomerSignIn() {
     const nextErrors = {};
     if (!formValues.identifier.trim()) {
       nextErrors.identifier = 'Please enter your email address';
+    } else if (!isValidAuthEmail(formValues.identifier)) {
+      nextErrors.identifier = 'Enter a valid email address';
     }
     if (!formValues.password) {
       nextErrors.password = 'Password is required';
@@ -61,20 +64,16 @@ export default function CustomerSignIn() {
     let signedIn = false;
     try {
       const email = formValues.identifier.trim().toLowerCase();
-      if (!email.includes('@')) {
-        setAuthError('Please use your email address. Username sign-in is not available yet.');
-        return;
-      }
       const { data, error } = await supabase.auth.signInWithPassword({
         email, password: formValues.password,
       });
       if (error) throw error;
       signedIn = true;
       if (!data?.session || !isActiveCustomer(await getAccount(supabase))) {
-        throw new Error('Customer portal access denied');
+        throw Object.assign(new Error('Customer portal access denied'), { code: 'local_customer_access_unverified' });
       }
       router.replace('/profile');
-    } catch {
+    } catch (error) {
       let logoutFailed = false;
       if (signedIn) {
         try {
@@ -84,7 +83,7 @@ export default function CustomerSignIn() {
       }
       setAuthError(logoutFailed
         ? 'Could not clear the session. Please sign out before trying again.'
-        : 'Sign-in failed or customer access is restricted. Please check your credentials or contact support.');
+        : authErrorMessage(error, 'signin'));
     } finally {
       setIsSubmitting(false);
     }
@@ -107,7 +106,7 @@ export default function CustomerSignIn() {
 
       if (error) throw error;
     } catch (err) {
-      setAuthError('Could not connect to Google authentication.');
+      setAuthError(authErrorMessage(err, 'google'));
       setIsGoogleLoading(false);
     }
   }

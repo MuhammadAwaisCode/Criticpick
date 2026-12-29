@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getAccount, authorizedDestination, isActiveCustomer, hasRole } from '@/lib/permissions.js';
 import { verificationDestination } from '@/lib/email-verification';
+import {
+  nativeAuthEnabled,
+  eligibleAccount,
+  verifiedGoogleSessionId
+} from '@/services/affiliate/native-session.mjs';
 function requestedRole(params) {
   const hint = params.get('role');
   if (hint) return hint;
@@ -13,7 +18,14 @@ function requestedRole(params) {
 }
 export async function GET(request) {
   const { searchParams, origin } = new URL(request.url);
-  const fail = () => NextResponse.redirect(new URL('/signin?error=auth-failed', origin));
+  const roleHint = requestedRole(searchParams);
+  const failurePath = ['affiliate', 'affiliater'].includes(roleHint)
+    ? '/signin/affiliater?error=auth-failed'
+    : '/signin?error=auth-failed';
+
+  const fail = () => NextResponse.redirect(
+    new URL(failurePath, origin)
+  );
   const code = searchParams.get('code');
   if (!code) return fail();
   const db = (await createClient());
@@ -24,6 +36,32 @@ export async function GET(request) {
     const role = requestedRole(searchParams);
     const affiliate = role === 'affiliate' || role === 'affiliater';
     if ((affiliate || role === 'vendor') && (!data?.user?.id || account?.id !== data.user.id)) throw new Error('Identity mismatch');
+    if (affiliate && ['google', 'google-signup'].includes(searchParams.get('flow'))) {
+      const registration = searchParams.get('flow') === 'google-signup';
+      const newApplicant = registration &&
+        isActiveCustomer(account) &&
+        !hasRole(account, 'superadmin');
+      if (
+        !nativeAuthEnabled(process.env) ||
+        (!eligibleAccount(account) && !newApplicant) ||
+        !await verifiedGoogleSessionId(
+          db,
+          data.user,
+          data.session,
+          process.env.NEXT_PUBLIC_SUPABASE_URL + '/auth/v1'
+        )
+      ) throw new Error('Affiliate Google session not verified');
+
+      return NextResponse.redirect(
+        new URL(
+          newApplicant && !eligibleAccount(account)
+            ? '/signin/affiliater?google=1&register=1'
+            : '/signin/affiliater?google=1',
+          origin
+        )
+      );
+    }
+
     // Email confirmation alone is not affiliate login proof.
     if (affiliate) {
       const logout = await db.auth.signOut({

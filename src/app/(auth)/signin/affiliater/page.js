@@ -1,11 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { createClient } from '@/lib/supabase/client';
 import Link from 'next/link';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import {
   requestAffiliateEmailOtp,
   confirmAffiliateEmailOtp,
-  clearAffiliateLoginSession
+  clearAffiliateLoginSession,
+  requestAffiliateGoogleOtp,
+  confirmAffiliateGoogleOtp
 } from '@/actions/affiliateNativeAuthActions';
 import {
   User,
@@ -19,7 +24,9 @@ import {
   LogIn,
 } from 'lucide-react';
 
-export default function AffiliaterSignIn() {
+function AffiliaterSignInForm() {
+  const searchParams = useSearchParams();
+  const googleMode = searchParams.get('google') === '1';
   const busy = useRef(false);
   const [otpStage, setOtpStage] = useState(false);
   const [sessionConflict, setSessionConflict] = useState(false);
@@ -39,7 +46,11 @@ export default function AffiliaterSignIn() {
   // State variables
   const [formValues, setFormValues] = useState({ identifier: '', password: '' });
   const [errors, setErrors] = useState({});
-  const [authError, setAuthError] = useState('');
+  const [authError, setAuthError] = useState(
+    searchParams.get('error') === 'auth-failed'
+      ? 'Authentication could not be verified. Please use your registered account or contact support.'
+      : ''
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // UI States
@@ -56,8 +67,10 @@ export default function AffiliaterSignIn() {
 
   function validate() {
     const nextErrors = {};
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formValues.identifier.trim())) {
-      nextErrors.identifier = 'Enter your email address. Username login is temporarily unavailable.';
+    if (!formValues.identifier.trim()) {
+      nextErrors.identifier = 'Email address is required';
+    } else if (!isValidAuthEmail(formValues.identifier)) {
+      nextErrors.identifier = 'Enter a valid email address';
     }
     if (!formValues.password) nextErrors.password = 'Password is required';
     setErrors(nextErrors);
@@ -84,22 +97,60 @@ export default function AffiliaterSignIn() {
   }
 
   async function sendCode() {
-    const result = await requestAffiliateEmailOtp(
-      formValues.identifier.trim(),
-      formValues.password
-    );
+    let registration = null;
+
+    if (googleMode && searchParams.get('register') === '1') {
+      registration = { sponsorHint: null };
+
+      try {
+        const raw = sessionStorage.getItem(
+          'cp-affiliate-google-registration'
+        );
+
+        if (raw) {
+          const draft = JSON.parse(raw);
+
+          if (
+            Number.isSafeInteger(draft.createdAt) &&
+            Date.now() >= draft.createdAt &&
+            Date.now() - draft.createdAt <= 900000
+          ) registration = { sponsorHint: draft.sponsorHint ?? null };
+        }
+      } catch {}
+    }
+
+    const result = googleMode
+      ? await requestAffiliateGoogleOtp(registration)
+      : await requestAffiliateEmailOtp(
+          formValues.identifier.trim(),
+          formValues.password
+        );
 
     if (result?.ok !== true) {
       setSessionConflict(
         result?.reason === 'session_unavailable'
       );
       setAuthError(
-        'Unable to request a verification code. Check your credentials or try again later.'
+        googleMode
+          ? 'Unable to request Google verification. Please restart login or try again later.'
+          : 'Unable to request a verification code. Check your credentials or try again later.'
       );
       return;
     }
 
     setSessionConflict(false);
+    if (googleMode) {
+      try {
+        sessionStorage.removeItem('cp-affiliate-google-registration');
+      } catch {}
+    }
+
+    if (googleMode && result.email) {
+      setFormValues({
+        identifier: result.email,
+        password: ''
+      });
+    }
     setOtpStage(true);
     setShowPassword(false);
     setOtp('');
@@ -109,7 +160,7 @@ export default function AffiliaterSignIn() {
   async function handleSubmit(event) {
     event.preventDefault();
 
-    if (busy.current || !validate()) return;
+    if (busy.current || (!googleMode && !validate())) return;
 
     if (otpStage && !/^[0-9]{6,10}$/.test(otp)) {
       setAuthError('Enter a valid email verification code.');
@@ -122,11 +173,13 @@ export default function AffiliaterSignIn() {
         return;
       }
 
-      const result = await confirmAffiliateEmailOtp(
-        formValues.identifier.trim(),
-        formValues.password,
-        otp
-      );
+      const result = googleMode
+        ? await confirmAffiliateGoogleOtp(otp)
+        : await confirmAffiliateEmailOtp(
+            formValues.identifier.trim(),
+            formValues.password,
+            otp
+          );
 
       if (
         result?.ok !== true ||
@@ -143,7 +196,11 @@ export default function AffiliaterSignIn() {
 
       setOtp('');
       setFormValues({ identifier: '', password: '' });
-      window.location.replace(result.destination);
+      window.location.replace(
+        result.destination === '/affiliaterdashboard'
+          ? '/affiliaterdashboard/profile'
+          : result.destination
+      );
     });
   }
 
@@ -164,6 +221,11 @@ export default function AffiliaterSignIn() {
         return;
       }
 
+      if (googleMode) {
+        window.location.replace('/signin/affiliater');
+        return;
+      }
+
       setSessionConflict(false);
       setOtpStage(false);
       setOtp('');
@@ -178,6 +240,11 @@ export default function AffiliaterSignIn() {
   function restartLogin() {
     if (busy.current) return;
 
+    if (googleMode) {
+      void handleClearSession();
+      return;
+    }
+
     setOtpStage(false);
     setOtp('');
     setCooldown(0);
@@ -189,8 +256,45 @@ export default function AffiliaterSignIn() {
     }));
   }
 
-  function handleGoogleSignIn() {
-    setAuthError('Google sign-in is temporarily unavailable until the callback is verified.');
+  async function handleGoogleSignIn() {
+    if (busy.current || googleMode || otpStage) return;
+
+    busy.current = true;
+    setIsSubmitting(true);
+    setAuthError('');
+
+    let redirecting = false;
+
+    try {
+      const supabase = createClient();
+      const current = await supabase.auth.getSession();
+
+      if (current.error) throw current.error;
+
+      if (current.data?.session) {
+        setSessionConflict(true);
+        setAuthError('Sign out before starting another Google login.');
+        return;
+      }
+
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin +
+            '/auth/callback?role=affiliate&flow=google'
+        }
+      });
+
+      if (error) throw error;
+      redirecting = true;
+    } catch (error) {
+      setAuthError(authErrorMessage(error, 'google'));
+    } finally {
+      if (!redirecting) {
+        busy.current = false;
+        setIsSubmitting(false);
+      }
+    }
   }
 
   const isEmailInput = formValues.identifier.includes('@');
@@ -256,8 +360,8 @@ export default function AffiliaterSignIn() {
                 autoComplete="email"
                 value={formValues.identifier}
                 onChange={(e) => handleFieldChange('identifier', e.target.value)}
-                placeholder="email@domain.com"
-                disabled={isSubmitting || otpStage}
+                placeholder={googleMode ? "Google account email" : "email@domain.com"}
+                disabled={isSubmitting || otpStage || googleMode}
                 className={`w-full pl-9 pr-3 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.identifier ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
                 }`}
@@ -270,6 +374,7 @@ export default function AffiliaterSignIn() {
             )}
           </div>
 
+          {!googleMode && (<>
           {/* Password Input */}
           <div className="mb-1.5">
             <label className="block text-xs font-semibold text-purple-900 mb-1">Password</label>
@@ -315,6 +420,14 @@ export default function AffiliaterSignIn() {
             </Link>
             <Link href="/verify-email/affiliate" className="block text-xs font-semibold text-purple-700 hover:underline">Verify email</Link>
           </div>
+
+          </>)}
+
+          {googleMode && !otpStage && (
+            <p className="mb-4 text-xs text-purple-700">
+              Request a verification code for your Google account.
+            </p>
+          )}
 
           {otpStage && (
             <div className="mb-4">
@@ -392,7 +505,7 @@ export default function AffiliaterSignIn() {
                 <span>
                   {otpStage
                     ? 'Verify & Login'
-                    : 'Login to Portal'}
+                    : googleMode ? 'Send verification code' : 'Login to Portal'}
                 </span>
               </>
             )}
@@ -412,7 +525,7 @@ export default function AffiliaterSignIn() {
         <button
           type="button"
           onClick={handleGoogleSignIn}
-          disabled={isSubmitting}
+          disabled={isSubmitting || otpStage || googleMode}
           className="w-full flex items-center justify-center gap-2 bg-white hover:bg-purple-50/50 text-gray-700 py-2 px-4 rounded-lg transition-all font-semibold border border-purple-200 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed text-xs shadow-sm"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -433,5 +546,13 @@ export default function AffiliaterSignIn() {
 
       </div>
     </div>
+  );
+}
+
+export default function AffiliaterSignIn() {
+  return (
+    <Suspense fallback={null}>
+      <AffiliaterSignInForm />
+    </Suspense>
   );
 }

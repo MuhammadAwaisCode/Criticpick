@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import { getAccount, isActiveCustomer } from '@/lib/permissions.js';
 import {
   Mail,
@@ -75,11 +76,10 @@ export default function CustomerSignUp() {
   // Validation Logic
   const validate = () => {
     const nextErrors = {};
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!form.email.trim()) {
       nextErrors.email = 'Email address is required';
-    } else if (!emailRegex.test(form.email.trim())) {
+    } else if (!isValidAuthEmail(form.email)) {
       nextErrors.email = 'Enter a valid email address';
     }
 
@@ -119,6 +119,12 @@ export default function CustomerSignUp() {
           data: { role: 'customer', full_name: email.split('@')[0], status: 'active' },
         },
       });
+      if (['user_already_exists', 'email_exists'].includes(error?.code)) {
+        setAuthSuccess('If registration is available for this email, check your inbox for a verification link.');
+        setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
+        setAvatarImage(null);
+        return;
+      }
       if (error) throw error;
       sessionCreated = Boolean(data?.session);
       if (!data?.user) throw new Error('Registration not confirmed');
@@ -126,13 +132,13 @@ export default function CustomerSignUp() {
         setAuthSuccess('If registration is available for this email, check your inbox for a verification link.');
       } else {
         if (!data.user.email_confirmed_at || !isActiveCustomer(await getAccount(supabase))) {
-          throw new Error('Customer account not verified');
+          throw Object.assign(new Error('Customer account not verified'), { code: 'local_customer_access_unverified' });
         }
         router.replace('/profile');
       }
       setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
       setAvatarImage(null);
-    } catch {
+    } catch (error) {
       let logoutFailed = false;
       if (sessionCreated) {
         try {
@@ -140,9 +146,19 @@ export default function CustomerSignUp() {
           logoutFailed = Boolean(error);
         } catch { logoutFailed = true; }
       }
+      if (!logoutFailed && !sessionCreated) {
+        if (error?.code === 'weak_password') {
+          setErrors({ password: authErrorMessage(error, 'signup') });
+          return;
+        }
+        if (error?.code === 'email_address_invalid') {
+          setErrors({ email: authErrorMessage(error, 'signup') });
+          return;
+        }
+      }
       setAuthError(logoutFailed
         ? 'Could not clear the session. Please sign out before trying again.'
-        : 'Registration could not be verified. Please check your email or contact support.');
+        : authErrorMessage(error, 'signup'));
     } finally {
       setIsSubmitting(false);
     }
@@ -165,7 +181,7 @@ export default function CustomerSignUp() {
 
       if (error) throw error;
     } catch (err) {
-      setAuthError('Could not connect to Google authentication.');
+      setAuthError(authErrorMessage(err, 'google'));
       setIsGoogleLoading(false);
     }
   };

@@ -25,7 +25,9 @@ import {
   nativeAuthEnabled,
   eligibleAccount,
   recordNativeSession,
-  verifiedSessionId
+  verifiedSessionId,
+  recordGoogleSession,
+  verifiedGoogleSessionId
 } from '@/services/affiliate/native-session.mjs';
 
 const denied = () => ({ ok: false });
@@ -238,5 +240,182 @@ export async function clearAffiliateLoginSession() {
     return { ok: !error };
   } catch {
     return denied();
+  }
+}
+
+
+async function currentGoogleAffiliateSession() {
+  if (!configured()) return null;
+
+  const db = await createBrowserSessionClient();
+  const result = await db.auth.getSession();
+  if (result.error || !result.data?.session) return null;
+
+  const account = await permissions.getAccount(db);
+  const session = result.data.session;
+  const issuer = process.env.NEXT_PUBLIC_SUPABASE_URL + '/auth/v1';
+
+  if (
+    !eligibleAccount(account) &&
+    (
+      !permissions.isActiveCustomer(account) ||
+      permissions.hasRole(account, 'superadmin')
+    )
+  ) return null;
+
+  const sessionId = await verifiedGoogleSessionId(
+    db, account, session, issuer
+  );
+
+  if (!sessionId) return null;
+
+  return { db, account, session, issuer };
+}
+
+function googleRegistrationData(input) {
+  if (!input || typeof input !== 'object') return null;
+
+  const sponsor = input.sponsorHint;
+
+  if (
+    sponsor != null &&
+    (typeof sponsor !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(sponsor))
+  ) return null;
+
+  return {
+    registration_intent: 'affiliate',
+    affiliate_sponsor_hint: sponsor || null
+  };
+}
+
+export async function requestAffiliateGoogleOtp(registration = null) {
+  try {
+    const current = await currentGoogleAffiliateSession();
+    if (!current) return denied();
+
+    if (!eligibleAccount(current.account)) {
+      if (
+        !permissions.isActiveCustomer(current.account) ||
+        permissions.hasRole(current.account, 'affiliate') ||
+        permissions.hasRole(current.account, 'superadmin')
+      ) return denied();
+
+      const metadata = googleRegistrationData(registration);
+
+      if (!metadata) {
+        return { ok: false, reason: 'invalid_registration' };
+      }
+
+      const updated = await current.db.auth.updateUser({
+        data: metadata
+      });
+
+      if (
+        updated.error ||
+        updated.data?.user?.id !== current.account.id
+      ) return denied();
+
+      const refreshed = await permissions.getAccount(current.db);
+
+      if (
+        refreshed?.id !== current.account.id ||
+        !eligibleAccount(refreshed)
+      ) return denied();
+    }
+
+    const otpDb = isolatedClient(
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    );
+
+    const sent = await otpDb.auth.signInWithOtp({
+      email: current.account.email,
+      options: { shouldCreateUser: false }
+    });
+
+    return sent.error
+      ? denied()
+      : { ok: true, email: current.account.email };
+  } catch {
+    return denied();
+  }
+}
+
+export async function confirmAffiliateGoogleOtp(token) {
+  if (typeof token !== 'string' || !/^[0-9]{6,10}$/.test(token)) {
+    return denied();
+  }
+
+  let otpDb;
+  let temporarySession = false;
+
+  try {
+    const current = await currentGoogleAffiliateSession();
+    if (!current || !eligibleAccount(current.account)) return denied();
+
+    const { db, account, session, issuer } = current;
+
+    otpDb = isolatedClient(
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    );
+
+    const verified = await otpDb.auth.verifyOtp({
+      email: account.email,
+      token,
+      type: 'email'
+    });
+
+    const user = verified.data?.user;
+    temporarySession = Boolean(verified.data?.session);
+
+    if (
+      verified.error ||
+      !temporarySession ||
+      user?.id !== account.id ||
+      user.email !== account.email ||
+      !user.email_confirmed_at ||
+      user.is_anonymous === true ||
+      verified.data.session.user?.id !== account.id
+    ) return denied();
+
+    const closed = await otpDb.auth.signOut({ scope: 'local' });
+    if (closed.error) return denied();
+
+    temporarySession = false;
+
+    const destination = await verificationDestination(
+      db, account, 'affiliate', permissions
+    );
+
+    if (![
+      '/affiliate-application',
+      '/affiliaterdashboard'
+    ].includes(destination)) return denied();
+
+    const admin = isolatedClient(
+      process.env.SUPABASE_SERVICE_ROLE_KEY
+    );
+
+    const proof = await recordGoogleSession({
+      db,
+      admin,
+      account,
+      user: account,
+      session,
+      issuer
+    });
+
+    return proof
+      ? { ok: true, destination }
+      : denied();
+
+  } catch {
+    return denied();
+  } finally {
+    if (temporarySession && otpDb) {
+      try {
+        await otpDb.auth.signOut({ scope: 'local' });
+      } catch {}
+    }
   }
 }

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { verificationDestination } from '@/lib/email-verification';
 import Link from 'next/link';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import { createClient } from '@/lib/supabase/client';
 import { getAccount, authorizedDestination, isActiveCustomer, hasRole } from '@/lib/permissions.js';
 import {
@@ -41,8 +42,10 @@ export default function VendorSignIn() {
 
   function validate() {
     const nextErrors = {};
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formValues.identifier.trim())) {
-      nextErrors.identifier = 'Please enter your vendor email address';
+    if (!formValues.identifier.trim()) {
+      nextErrors.identifier = 'Vendor email address is required';
+    } else if (!isValidAuthEmail(formValues.identifier)) {
+      nextErrors.identifier = 'Enter a valid email address';
     }
     if (!formValues.password) {
       nextErrors.password = 'Password is required';
@@ -57,7 +60,6 @@ export default function VendorSignIn() {
     setIsSubmitting(true);
     setAuthError('');
     let signedIn = false;
-    let denial = 'Sign-in failed or vendor access is restricted. Check your credentials or contact support.';
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: formValues.identifier.trim().toLowerCase(),
@@ -73,9 +75,10 @@ export default function VendorSignIn() {
       const account = await getAccount(supabase);
       if (!data.user?.id || account?.id !== data.user.id) throw new Error('Session identity mismatch');
       const destination = await verificationDestination(supabase, account, 'vendor', { authorizedDestination, isActiveCustomer, hasRole });
-      if (!destination) throw new Error('Vendor access denied');
+      if (!destination) throw Object.assign(new Error('Vendor access denied'), { code: 'local_vendor_access_unverified' });
       router.replace(destination);
-    } catch {
+    } catch (error) {
+      let denial = authErrorMessage(error);
       if (signedIn) {
         try {
           const { error } = await supabase.auth.signOut({ scope: 'local' });
@@ -107,8 +110,8 @@ export default function VendorSignIn() {
       });
 
       if (error) throw error;
-    } catch {
-      setAuthError('Could not connect to Google authentication.');
+    } catch (error) {
+      setAuthError(authErrorMessage(error, 'google'));
       setIsGoogleLoading(false);
     }
   };

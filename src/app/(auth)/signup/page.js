@@ -3,7 +3,9 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { getAccount, isActiveCustomer } from '@/lib/permissions.js';
 import { createClient } from '@/lib/supabase/client';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import {
   Mail,
   Lock,
@@ -77,11 +79,10 @@ export default function GenericSignUp() {
   // Validation Logic
   const validate = () => {
     const nextErrors = {};
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!form.email.trim()) {
       nextErrors.email = 'Email address is required';
-    } else if (!emailRegex.test(form.email.trim())) {
+    } else if (!isValidAuthEmail(form.email)) {
       nextErrors.email = 'Please enter a valid email address';
     }
 
@@ -101,64 +102,108 @@ export default function GenericSignUp() {
     return Object.keys(nextErrors).length === 0;
   };
 
-  // Supabase Signup Handler
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!validate()) return;
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (isSubmitting || isGoogleLoading || !validate()) return;
 
     setIsSubmitting(true);
     setAuthError('');
     setAuthSuccess('');
 
+    let sessionCreated = false;
+    const registrationMessage =
+      'If registration is available for this email, check your inbox for a verification link.';
+
     try {
-      const cleanEmail = form.email.trim().toLowerCase();
-      const defaultName = cleanEmail.split('@')[0];
+      const email = form.email.trim().toLowerCase();
 
       const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
+        email,
         password: form.password,
         options: {
-          data: {
-            role: 'customer',
-            full_name: defaultName,
-            status: 'active',
-          },
-        },
+          emailRedirectTo: window.location.origin + '/auth/callback?role=customer',
+          data: { full_name: email.split('@')[0] }
+        }
       });
 
-      if (error) throw error;
-
-      if (data?.user && !data?.session) {
-        setAuthSuccess('Account created! Please check your email inbox to verify your account.');
-      } else {
-        router.push('/dashboard');
+      if (['user_already_exists', 'email_exists'].includes(error?.code)) {
+        setAuthSuccess(registrationMessage);
+        setForm(previous => ({
+          ...previous, password: '', confirmPassword: ''
+        }));
+        setAvatarImage(null);
+        return;
       }
-    } catch (err) {
-      console.error('Registration Error:', err);
-      setAuthError(err?.message || 'Registration failed. Please try again.');
+
+      if (error) throw error;
+      sessionCreated = Boolean(data?.session);
+
+      if (!data?.user?.id) throw new Error('Registration not confirmed');
+
+      if (!sessionCreated) {
+        setAuthSuccess(registrationMessage);
+      } else {
+        const account = await getAccount(supabase);
+        if (account?.id !== data.user.id || !isActiveCustomer(account)) {
+          throw Object.assign(new Error('Customer access denied'), {
+            code: 'local_customer_access_unverified'
+          });
+        }
+        router.replace('/profile');
+      }
+
+      setForm(previous => ({
+        ...previous, password: '', confirmPassword: ''
+      }));
+      setAvatarImage(null);
+    } catch (error) {
+      let logoutFailed = false;
+
+      if (sessionCreated) {
+        try {
+          const result = await supabase.auth.signOut({ scope: 'local' });
+          logoutFailed = Boolean(result?.error);
+        } catch {
+          logoutFailed = true;
+        }
+      }
+
+      if (!logoutFailed && !sessionCreated) {
+        if (error?.code === 'weak_password') {
+          setErrors({ password: authErrorMessage(error, 'signup') });
+          return;
+        }
+        if (error?.code === 'email_address_invalid') {
+          setErrors({ email: authErrorMessage(error, 'signup') });
+          return;
+        }
+      }
+
+      setAuthError(logoutFailed
+        ? 'Could not clear the session. Please sign out before trying again.'
+        : authErrorMessage(error, 'signup'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Google OAuth Handler
   const handleGoogleSignUp = async () => {
+    if (isSubmitting || isGoogleLoading) return;
+
     setIsGoogleLoading(true);
     setAuthError('');
 
     try {
-      const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : '';
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: `${redirectOrigin}/auth/callback?next=/dashboard`,
-        },
+          redirectTo: window.location.origin + '/auth/callback?role=customer'
+        }
       });
 
       if (error) throw error;
-    } catch (err) {
-      console.error('Google OAuth Error:', err);
-      setAuthError(err?.message || 'Could not connect to Google authentication.');
+    } catch (error) {
+      setAuthError(authErrorMessage(error, 'google'));
       setIsGoogleLoading(false);
     }
   };

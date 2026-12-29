@@ -4,6 +4,7 @@ import { readReferralCode } from '@/services/affiliate/master-referral.mjs';
 import { useRef, useState } from 'react';
 import { affiliateVerificationRedirect, verificationInput } from '@/lib/email-verification';
 import Link from 'next/link';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import { createClient } from '@/lib/supabase/client';
 import { parsePhoneNumber } from 'libphonenumber-js';
 import {
@@ -78,16 +79,20 @@ export default function AffiliaterSignUp() {
   const validate = () => {
     const nextErrors = {};
     let phone;
-    if (form.firstName.trim().length < 2) nextErrors.firstName = 'Name must be at least 2 characters';
+    if (!form.firstName.trim()) nextErrors.firstName = 'First name is required';
+    else if (form.firstName.trim().length < 2) nextErrors.firstName = 'Name must be at least 2 characters';
     try {
       phone = parsePhoneNumber(form.phone, form.countryIso);
       if (!phone.isValid() || phone.country !== form.countryIso) throw new Error();
     } catch {
-      nextErrors.phone = 'Invalid number for selected country';
+      nextErrors.phone = form.phone.trim() ? 'Invalid number for selected country' : 'Phone number is required';
     }
-    if (!verificationInput(form.email)) nextErrors.email = 'Valid email address is required';
-    if (form.password.length < 8) nextErrors.password = 'Password must be at least 8 characters';
-    if (form.confirmPassword !== form.password) nextErrors.confirmPassword = 'Passwords do not match';
+    if (!form.email.trim()) nextErrors.email = 'Email address is required';
+    else if (!isValidAuthEmail(form.email) || !verificationInput(form.email)) nextErrors.email = 'Enter a valid email address';
+    if (!form.password) nextErrors.password = 'Password is required';
+    else if (form.password.length < 8) nextErrors.password = 'Password must be at least 8 characters';
+    if (!form.confirmPassword) nextErrors.confirmPassword = 'Please confirm your password';
+    else if (form.confirmPassword !== form.password) nextErrors.confirmPassword = 'Passwords do not match';
     if (!['PK', 'US', 'UK', 'IN', 'AE'].includes(form.country)) nextErrors.country = 'Please select your country';
     setErrors(nextErrors);
     setAuthError('');
@@ -96,7 +101,11 @@ export default function AffiliaterSignUp() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (submitLock.current || isSubmitting || !form.terms) return;
+    if (submitLock.current || isSubmitting) return;
+    if (!form.terms) {
+      setAuthError('Please accept the terms and conditions.');
+      return;
+    }
     setAuthSuccess('');
     const phone = validate();
     if (!phone) return;
@@ -129,25 +138,93 @@ export default function AffiliaterSignUp() {
           ...(sponsorHint ? { affiliate_sponsor_hint: sponsorHint } : {})
         } }
       });
-      if (error || !data?.user) throw new Error();
+      if (['user_already_exists', 'email_exists'].includes(error?.code)) {
+        window.location.replace('/verify-email/affiliate');
+        return;
+      }
+      if (error) throw error;
+      if (!data?.user) throw new Error('Registration not confirmed');
       if (data.session) {
         const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
-        if (signOutError) throw new Error();
+        if (signOutError) throw Object.assign(new Error('Session cleanup failed'), { code: 'local_signup_session_cleanup_failed' });
       }
       window.location.replace('/verify-email/affiliate');
       setForm({ firstName: '', lastName: '', countryIso: 'PK', phone: '', username: '', email: '', password: '', confirmPassword: '', country: '', terms: false });
       setAvatarImage(null);
-    } catch {
-      setAuthError('Unable to confirm registration. Please check your details or contact support.');
+    } catch (error) {
+      if (error?.code === 'weak_password') {
+        setErrors({ password: authErrorMessage(error, 'signup') });
+      } else if (error?.code === 'email_address_invalid') {
+        setErrors({ email: authErrorMessage(error, 'signup') });
+      } else {
+        setAuthError(authErrorMessage(error, 'signup'));
+      }
     } finally {
       submitLock.current = false;
       setIsSubmitting(false);
     }
   };
 
-  const handleGoogleSignUp = () => {
+  const handleGoogleSignUp = async () => {
+    if (submitLock.current || isSubmitting) return;
+
     setAuthSuccess('');
-    setAuthError('Google registration is temporarily unavailable until the approval flow is verified.');
+    setAuthError('');
+    setErrors({});
+
+    const params = new URLSearchParams(window.location.search);
+    const sponsorHint = readReferralCode(params);
+
+    if (params.has('ref') && !sponsorHint) {
+      setAuthError('Invalid referral link.');
+      return;
+    }
+
+    submitLock.current = true;
+    setIsSubmitting(true);
+
+    let redirecting = false;
+
+    try {
+      const current = await supabase.auth.getSession();
+      if (current.error) throw current.error;
+
+      if (current.data?.session) {
+        setAuthError('Sign out before starting Google registration.');
+        return;
+      }
+
+      sessionStorage.setItem(
+        'cp-affiliate-google-registration',
+        JSON.stringify({
+          sponsorHint: sponsorHint || null,
+          createdAt: Date.now()
+        })
+      );
+
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin +
+            '/auth/callback?role=affiliate&flow=google-signup'
+        }
+      });
+
+      if (error) throw error;
+      redirecting = true;
+
+    } catch (error) {
+      try {
+        sessionStorage.removeItem('cp-affiliate-google-registration');
+      } catch {}
+
+      setAuthError(authErrorMessage(error, 'google'));
+    } finally {
+      if (!redirecting) {
+        submitLock.current = false;
+        setIsSubmitting(false);
+      }
+    }
   };
 
   return (

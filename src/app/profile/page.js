@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 
 const PROFILE_TABS = [
   { key: 'overview', label: 'Account Overview', icon: 'fa-user-cog' },
+  { key: 'dashboard', label: 'Customer Dashboard', icon: 'fa-gauge-high' },
   { key: 'orders', label: 'My Orders', icon: 'fa-box' },
   { key: 'wishlist', label: 'Wishlist', icon: 'fa-heart' },
   { key: 'addresses', label: 'Addresses', icon: 'fa-map-marked-alt' },
@@ -85,7 +86,7 @@ export default function ProfilePage() {
             <div className="text-left border-t border-purple-100 pt-4 space-y-1">
               {PROFILE_TABS.map((tab) => {
                 const active=tab.key==='overview';
-                const href={overview:'/profile',orders:'/customerportal/orders',wishlist:'/customerportal/wishlist',addresses:'/customerportal/profile'}[tab.key];
+                const href={overview:'/profile',dashboard:'/customerportal',orders:'/customerportal/orders',wishlist:'/customerportal/wishlist',addresses:'/customerportal/profile'}[tab.key];
                 return <Link key={tab.key} href={href} aria-current={active?'page':undefined} className={`w-full px-4 py-2.5 text-sm rounded-lg flex items-center gap-3 transition-all border-l-4 ${active?'bg-gradient-to-r from-purple-600/10 to-pink-500/5 border-purple-600 text-purple-950 font-bold':'border-transparent text-gray-600 hover:bg-purple-50'}`}><i className={`fas ${tab.icon} w-5 text-center`} aria-hidden="true" />{tab.label}</Link>;
               })}
             </div>

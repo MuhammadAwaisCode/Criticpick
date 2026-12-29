@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import {
   nativeAuthEnabled,
   eligibleAccount,
-  recordNativeSession
+  recordNativeSession,
+  recordGoogleSession
 } from '../src/services/affiliate/native-session.mjs';
 
 function fixture() {
@@ -178,3 +179,60 @@ test('database rejection and missing proof fail closed',
     assert.equal(await recordNativeSession(f), null);
   }
 );
+
+
+function googleFixture() {
+  const f = fixture();
+
+  f.user.identities = [{
+    provider: 'google',
+    user_id: f.user.id,
+    identity_data: { email: f.user.email }
+  }];
+
+  f.claims.amr = [{
+    method: 'oauth',
+    timestamp: Math.floor(Date.now() / 1000)
+  }];
+
+  return f;
+}
+
+test('fresh Google session may record trusted proof', async () => {
+  const f = googleFixture();
+  assert.equal(await recordGoogleSession(f), f.sessionId);
+});
+
+test('Google session is not accepted as password proof', async () => {
+  const f = googleFixture();
+  assert.equal(await recordNativeSession(f), null);
+  assert.equal(f.calls.length, 0);
+});
+
+test('password session is not accepted as Google proof', async () => {
+  const f = googleFixture();
+  f.claims.amr = [{ method: 'password' }];
+  assert.equal(await recordGoogleSession(f), null);
+  assert.equal(f.calls.length, 0);
+});
+
+test('stale Google login cannot record proof', async () => {
+  const f = googleFixture();
+  f.claims.amr[0].timestamp -= 1800;
+  assert.equal(await recordGoogleSession(f), null);
+  assert.equal(f.calls.length, 0);
+});
+
+test('Google identity email mismatch cannot record proof', async () => {
+  const f = googleFixture();
+  f.user.identities[0].identity_data.email = 'other@example.com';
+  assert.equal(await recordGoogleSession(f), null);
+  assert.equal(f.calls.length, 0);
+});
+
+test('unrelated OAuth identity cannot record Google proof', async () => {
+  const f = googleFixture();
+  f.user.identities[0].provider = 'github';
+  assert.equal(await recordGoogleSession(f), null);
+  assert.equal(f.calls.length, 0);
+});

@@ -6,10 +6,10 @@ import Link from 'next/link';
 import { getAccount, authorizedDestination, isActiveCustomer, hasRole } from '@/lib/permissions.js';
 import { verificationDestination } from '@/lib/email-verification';
 import { createClient } from '@/lib/supabase/client';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import {
   User,
   Store,
-  Briefcase,
   Handshake,
   Mail,
   Lock,
@@ -26,8 +26,8 @@ const ROLES = [
     label: 'Customer',
     icon: User,
     heading: 'Customer Login',
-    identifierPlaceholder: 'Email or Username',
-    identifierError: 'Please enter your email or username',
+    identifierPlaceholder: 'Email Address',
+    identifierError: 'Please enter your email address',
     signupHref: '/signup/customer',
     registerCopy: 'Do not have an account?',
     redirectUrl: '/profile',
@@ -37,30 +37,19 @@ const ROLES = [
     label: 'Vendor',
     icon: Store,
     heading: 'Vendor Login',
-    identifierPlaceholder: 'Vendor Email or Username',
-    identifierError: 'Please enter vendor email or username',
+    identifierPlaceholder: 'Vendor Email Address',
+    identifierError: 'Please enter vendor email address',
     signupHref: '/signup/vendor',
     registerCopy: 'Do not have a vendor account?',
     redirectUrl: '/vendoradmin',
-  },
-  {
-    key: 'trader',
-    label: 'Trader',
-    icon: Briefcase,
-    heading: 'Trader Login',
-    identifierPlaceholder: 'Trader Email or Username',
-    identifierError: 'Please enter trader email or username',
-    signupHref: '/signup/trader',
-    registerCopy: 'Do not have a trader account?',
-    redirectUrl: '/seapanel',
   },
   {
     key: 'affiliater',
     label: 'Affiliate',
     icon: Handshake,
     heading: 'Affiliate Login',
-    identifierPlaceholder: 'Affiliate Email or Username',
-    identifierError: 'Please enter affiliate email or username',
+    identifierPlaceholder: 'Affiliate Email Address',
+    identifierError: 'Please enter affiliate email address',
     signupHref: '/signup/affiliater',
     registerCopy: 'Do not have an affiliate account?',
     redirectUrl: '/profile',
@@ -110,119 +99,111 @@ function SignInForm() {
   function validate() {
     const nextErrors = {};
     if (!formValues.identifier.trim()) nextErrors.identifier = role.identifierError;
-    if (!formValues.password.trim()) nextErrors.password = 'Password is required';
+    else if (!isValidAuthEmail(formValues.identifier)) nextErrors.identifier = 'Enter a valid email address';
+    if (!formValues.password) nextErrors.password = 'Password is required';
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (isSubmitting || isGoogleLoading) return;
     setSubmitError('');
+
+    if (activeRoleKey === 'affiliater') {
+      router.push('/signin/affiliater');
+      return;
+    }
+
+    if (!['customer', 'vendor'].includes(activeRoleKey)) {
+      setSubmitError('This portal is not available for sign-in. Please contact support.');
+      return;
+    }
+
     if (!validate()) return;
 
     setIsSubmitting(true);
+    let signedIn = false;
 
     try {
-      let emailToSubmit = formValues.identifier.trim();
-
-      // Username to Email Resolution
-      if (!emailToSubmit.includes('@')) {
-        const { data: userData, error: usernameError } = await supabase
-          .from('profiles')
-          .select('email')
-          .eq('username', emailToSubmit)
-          .maybeSingle();
-
-        if (usernameError || !userData?.email) {
-          throw new Error('Username not found. Please enter a valid email or username.');
-        }
-        emailToSubmit = userData.email;
-      }
-
-      // Authenticate Credentials
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: emailToSubmit,
-        password: formValues.password,
+        email: formValues.identifier.trim().toLowerCase(),
+        password: formValues.password
       });
 
-      if (error) throw error;
-
-      const user = data?.user;
-      if (activeRoleKey === 'vendor') {
-        const account = await getAccount(supabase);
-        const destination = data.session && user?.id && account?.id === user.id
-          ? await verificationDestination(supabase, account, 'vendor', { authorizedDestination, isActiveCustomer, hasRole })
-          : null;
-        if (!destination) {
-          await supabase.auth.signOut({ scope: 'local' });
-          throw new Error('Vendor access could not be confirmed.');
-        }
-        router.replace(destination);
+      if (error?.code === 'email_not_confirmed' && activeRoleKey === 'vendor') {
+        router.replace('/verify-email?intent=vendor');
         return;
       }
 
-      // Fetch Updated Profile directly from Database
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('role, status')
-        .eq('id', user.id)
-        .maybeSingle();
+      if (error) throw error;
+      signedIn = Boolean(data?.session);
 
-      if (profileError) throw profileError;
+      const account = await getAccount(supabase);
 
-      const userRole = profile?.role || user?.user_metadata?.role;
-      const userStatus = profile?.status || user?.user_metadata?.status || 'approved';
+      const destination = signedIn && data.user?.id && account?.id === data.user.id
+        ? activeRoleKey === 'vendor'
+          ? await verificationDestination(supabase, account, 'vendor', {
+              authorizedDestination, isActiveCustomer, hasRole
+            })
+          : await authorizedDestination(supabase, account, 'customer')
+        : null;
 
-      // Strict Role Validation
-      const normalizeRole = (r) => (r === 'affiliate' ? 'affiliater' : r);
-      const normalizedUserRole = normalizeRole(userRole);
-      const normalizedActiveRole = normalizeRole(activeRoleKey);
-
-      if (normalizedUserRole && normalizedUserRole !== normalizedActiveRole) {
-        await supabase.auth.signOut();
-        throw new Error(
-          `Access Denied: This account is registered as a "${userRole?.toUpperCase()}". Please switch to the ${userRole} tab to sign in.`
-        );
+      if (!destination) {
+        throw Object.assign(new Error('Portal access denied'), {
+          code: activeRoleKey === 'vendor'
+            ? 'local_vendor_access_unverified'
+            : 'local_customer_access_unverified'
+        });
       }
 
-      // Status & Approval Check
-      if (userStatus === 'pending') {
-        await supabase.auth.signOut();
-        throw new Error('⏳ Your account application is currently pending Admin Review.');
+      router.replace(destination);
+    } catch (error) {
+      let logoutFailed = false;
+      if (signedIn) {
+        try {
+          const result = await supabase.auth.signOut({ scope: 'local' });
+          logoutFailed = Boolean(result?.error);
+        } catch {
+          logoutFailed = true;
+        }
       }
-
-      if (['blocked', 'suspended', 'rejected'].includes(userStatus)) {
-        await supabase.auth.signOut();
-        throw new Error(`🚫 Account access restricted (Status: ${userStatus}). Please contact support.`);
-      }
-
-      // Redirect to specific portal
-      router.push(role.redirectUrl);
-    } catch (err) {
-      console.error('Sign-In Error:', err);
-      setSubmitError(err.message || 'An unexpected authentication error occurred.');
+      setSubmitError(logoutFailed
+        ? 'Could not clear the session. Please sign out before trying again.'
+        : authErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
   }
 
   async function handleGoogleSignIn() {
-    setIsGoogleLoading(true);
+    if (isSubmitting || isGoogleLoading) return;
     setSubmitError('');
 
+    if (activeRoleKey === 'affiliater') {
+      router.push('/signin/affiliater');
+      return;
+    }
+
+    if (!['customer', 'vendor'].includes(activeRoleKey)) {
+      setSubmitError('Google sign-in is unavailable for this portal.');
+      return;
+    }
+
+    setIsGoogleLoading(true);
+
     try {
-      const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : '';
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: `${redirectOrigin}/auth/callback?role=${activeRoleKey}&next=${encodeURIComponent(role.redirectUrl)}`,
-        },
+          redirectTo: window.location.origin +
+            '/auth/callback?role=' + activeRoleKey
+        }
       });
 
       if (error) throw error;
-    } catch (err) {
-      console.error('Google Auth Error:', err);
-      setSubmitError('Could not connect to Google authentication.');
+    } catch (error) {
+      setSubmitError(authErrorMessage(error, 'google'));
       setIsGoogleLoading(false);
     }
   }

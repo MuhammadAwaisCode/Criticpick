@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { isValidAuthEmail, authErrorMessage } from '@/lib/auth-errors.mjs';
 import { createClient } from '@/lib/supabase/client';
 import {
   Store,
@@ -29,6 +30,7 @@ export default function VendorSignUp() {
   const [errors, setErrors] = useState({});
   const [authError, setAuthError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const submitLock = useRef(false);
 
   // UI States
@@ -71,7 +73,6 @@ export default function VendorSignUp() {
   // Form Validation
   const validate = () => {
     const nextErrors = {};
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!form.storeName.trim()) {
       nextErrors.storeName = 'Store/Business name is required';
@@ -79,7 +80,7 @@ export default function VendorSignUp() {
 
     if (!form.email.trim()) {
       nextErrors.email = 'Email address is required';
-    } else if (!emailRegex.test(form.email.trim())) {
+    } else if (!isValidAuthEmail(form.email)) {
       nextErrors.email = 'Please enter a valid email';
     }
 
@@ -124,7 +125,7 @@ export default function VendorSignUp() {
       sessionCreated = Boolean(data?.session);
       if (!data?.user?.id || sessionCreated) throw new Error('Expected pending signup');
       window.location.replace('/signin/vendor');
-    } catch {
+    } catch (error) {
       let logoutFailed = false;
       if (sessionCreated) {
         try {
@@ -132,17 +133,47 @@ export default function VendorSignUp() {
           logoutFailed = Boolean(error);
         } catch { logoutFailed = true; }
       }
+      if (!logoutFailed && !sessionCreated) {
+        if (error?.code === 'weak_password') {
+          setErrors({ password: authErrorMessage(error, 'signup') });
+          return;
+        }
+        if (error?.code === 'email_address_invalid') {
+          setErrors({ email: authErrorMessage(error, 'signup') });
+          return;
+        }
+      }
       setAuthError(logoutFailed
         ? 'Could not clear the session. Please sign out before trying again.'
-        : 'Account registration could not be confirmed. Check your email or contact support before retrying.');
+        : authErrorMessage(error, 'signup'));
     } finally {
       submitLock.current = false;
       setIsSubmitting(false);
     }
   };
 
-  const handleGoogleSignUp = () => {
-    setAuthError('Google vendor registration is unavailable until secure application provisioning is configured. Please use email registration.');
+  const handleGoogleSignUp = async () => {
+    if (submitLock.current || isSubmitting || isGoogleLoading) return;
+
+    submitLock.current = true;
+    setIsGoogleLoading(true);
+    setAuthError('');
+
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin +
+            '/auth/callback?role=vendor&next=/vendoradmin/profile'
+        }
+      });
+
+      if (error) throw error;
+    } catch (error) {
+      setAuthError(authErrorMessage(error, 'google'));
+      submitLock.current = false;
+      setIsGoogleLoading(false);
+    }
   };
 
   const storeLetter = (form.storeName || form.email || '').trim().charAt(0).toUpperCase() || '?';
@@ -174,7 +205,7 @@ export default function VendorSignUp() {
               className="hidden" 
               accept="image/*" 
               onChange={handleAvatarChange}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isGoogleLoading}
             />
             <label 
               htmlFor="vendor-logo-upload" 
@@ -213,7 +244,7 @@ export default function VendorSignUp() {
                 type="text" 
                 placeholder="My Awesome Store" 
                 value={form.storeName} 
-                disabled={isSubmitting}
+                disabled={isSubmitting || isGoogleLoading}
                 onChange={(e) => handleInputChange('storeName', e.target.value)}
                 className={`w-full pl-9 pr-3 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.storeName ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -234,7 +265,7 @@ export default function VendorSignUp() {
                 type="email" 
                 placeholder="vendor@example.com" 
                 value={form.email} 
-                disabled={isSubmitting}
+                disabled={isSubmitting || isGoogleLoading}
                 onChange={(e) => handleInputChange('email', e.target.value)}
                 className={`w-full pl-9 pr-3 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.email ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -255,7 +286,7 @@ export default function VendorSignUp() {
                 type={showPassword ? 'text' : 'password'} 
                 placeholder="Min 8 characters" 
                 value={form.password} 
-                disabled={isSubmitting}
+                disabled={isSubmitting || isGoogleLoading}
                 onChange={(e) => handleInputChange('password', e.target.value)}
                 className={`w-full pl-9 pr-9 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.password ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -283,7 +314,7 @@ export default function VendorSignUp() {
                 type={showConfirmPassword ? 'text' : 'password'} 
                 placeholder="Re-enter password" 
                 value={form.confirmPassword} 
-                disabled={isSubmitting}
+                disabled={isSubmitting || isGoogleLoading}
                 onChange={(e) => handleInputChange('confirmPassword', e.target.value)}
                 className={`w-full pl-9 pr-9 py-2 text-xs sm:text-sm border rounded-lg text-purple-950 placeholder-purple-300 focus:outline-none focus:border-purple-600 transition-all disabled:bg-gray-50 ${
                   errors.confirmPassword ? 'border-red-400 bg-red-50/20' : 'border-purple-200'
@@ -303,7 +334,7 @@ export default function VendorSignUp() {
           {/* Submit Button */}
           <button 
             type="submit" 
-            disabled={isSubmitting} 
+            disabled={isSubmitting || isGoogleLoading}
             className="w-full bg-purple-700 text-white py-2.5 px-4 rounded-lg hover:bg-purple-800 transition-all font-semibold shadow-sm border border-purple-700 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2 text-xs sm:text-sm"
           >
             {isSubmitting ? (
@@ -336,7 +367,7 @@ export default function VendorSignUp() {
         <button
           type="button"
           onClick={handleGoogleSignUp}
-          disabled={isSubmitting}
+          disabled={isSubmitting || isGoogleLoading}
           className="w-full flex items-center justify-center gap-2 bg-white hover:bg-purple-50/50 text-gray-700 py-2 px-4 rounded-lg transition-all font-semibold border border-purple-200 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed text-xs shadow-sm"
         >
               <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -345,7 +376,7 @@ export default function VendorSignUp() {
                 <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
                 <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
               </svg>
-              Sign up with Google
+              {isGoogleLoading ? 'Connecting to Google...' : 'Sign up with Google'}
         </button>
 
         <p className="mt-4 text-center text-[11px] text-purple-800 font-medium">

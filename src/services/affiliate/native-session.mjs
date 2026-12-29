@@ -51,11 +51,12 @@ export function eligibleAccount(account) {
   );
 }
 
-export async function verifiedSessionId(
+async function verifiedSessionIdForMethod(
   db,
   user,
   session,
-  issuer
+  issuer,
+  method
 ) {
   try {
     if (
@@ -84,7 +85,11 @@ export async function verifiedSessionId(
       claims.exp <= Math.floor(Date.now() / 1000) ||
       !Array.isArray(claims.amr) ||
       !claims.amr.some(
-        entry => entry?.method === 'password'
+        entry => entry?.method === method &&
+          (method === 'password' ||
+            (Number.isSafeInteger(entry.timestamp) &&
+              entry.timestamp >= Math.floor(Date.now() / 1000) - 900 &&
+              entry.timestamp <= Math.floor(Date.now() / 1000) + 60))
       ) ||
       claims.amr.some(
         entry => entry?.method === 'recovery'
@@ -99,15 +104,41 @@ export async function verifiedSessionId(
   }
 }
 
-// Call only after native OTP and password verification.
-export async function recordNativeSession({
+export function verifiedSessionId(db, user, session, issuer) {
+  return verifiedSessionIdForMethod(
+    db, user, session, issuer, 'password'
+  );
+}
+
+export async function verifiedGoogleSessionId(db, user, session, issuer) {
+  if (
+    !user?.email_confirmed_at ||
+    typeof user.email !== 'string' ||
+    !Array.isArray(user.identities) ||
+    !user.identities.some(identity =>
+      identity.provider === 'google' &&
+      identity.user_id === user.id &&
+      identity.identity_data?.email?.toLowerCase() === user.email.toLowerCase()
+    ) ||
+    user.identities.some(identity =>
+      !['google', 'email'].includes(identity.provider)
+    )
+  ) return null;
+
+  return verifiedSessionIdForMethod(
+    db, user, session, issuer, 'oauth'
+  );
+}
+
+// Shared trusted session proof recording.
+async function recordAffiliateSession({
   db,
   admin,
   account,
   user,
   session,
   issuer
-}) {
+}, verifySession) {
   try {
     if (
       !eligibleAccount(account) ||
@@ -120,7 +151,7 @@ export async function recordNativeSession({
       return null;
     }
 
-    const sessionId = await verifiedSessionId(
+    const sessionId = await verifySession(
       db, user, session, issuer
     );
 
@@ -151,6 +182,16 @@ export async function recordNativeSession({
   }
 }
 
+
+// Call only after password and email OTP verification.
+export function recordNativeSession(input) {
+  return recordAffiliateSession(input, verifiedSessionId);
+}
+
+// Call only after Google OAuth and email OTP verification.
+export function recordGoogleSession(input) {
+  return recordAffiliateSession(input, verifiedGoogleSessionId);
+}
 
 // Never infer verification from client state or email confirmation.
 export async function hasVerifiedAffiliateSession(db) {
