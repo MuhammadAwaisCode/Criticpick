@@ -120,7 +120,8 @@ export default function CustomerSignUp() {
         },
       });
       if (['user_already_exists', 'email_exists'].includes(error?.code)) {
-        setAuthSuccess('If registration is available for this email, check your inbox for a verification link.');
+        setAuthSuccess('If registration is available for this email, check your inbox for a verification code.');
+        router.replace('/verify-email');
         setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
         setAvatarImage(null);
         return;
@@ -129,7 +130,8 @@ export default function CustomerSignUp() {
       sessionCreated = Boolean(data?.session);
       if (!data?.user) throw new Error('Registration not confirmed');
       if (!sessionCreated) {
-        setAuthSuccess('If registration is available for this email, check your inbox for a verification link.');
+        setAuthSuccess('If registration is available for this email, check your inbox for a verification code.');
+        router.replace('/verify-email');
       } else {
         if (!data.user.email_confirmed_at || !isActiveCustomer(await getAccount(supabase))) {
           throw Object.assign(new Error('Customer account not verified'), { code: 'local_customer_access_unverified' });
