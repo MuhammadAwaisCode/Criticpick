@@ -2,28 +2,32 @@
 import {publicCatalogueClient} from '@/lib/public-catalogue-client';
 import {isPublicUuid,normalizePublicPage,normalizePublicProduct} from '@/lib/public-catalogue-data';
 const fail=()=>({success:false,error:'Catalogue could not be loaded. Please retry.'});
-async function grouped(page){
- const ids=page.products.map(p=>p.id);
- if(!ids.length)return page;
- const {data,error}=await publicCatalogueClient().rpc('cp_public_family_keys_v1',{p_ids:ids});
- if(error||!data)return page;
- const seen=new Set();
- const products=[];
- for(const p of page.products){
-   const key=isPublicUuid(data[p.id])?data[p.id]:p.id;
-   if(seen.has(key))continue;
-   seen.add(key);
-   products.push({...p,familyKey:key});
- }
- return {...page,products};
-}
-export async function fetchPublicStorefront(after=null, category='All'){
+export async function fetchPublicStorefront(after=null, category='All', query=''){
  if(typeof category!=='string'||!category.trim()||category.length>100)return fail();
  if(after!==null&&!isPublicUuid(after))return fail();
- try{const {data,error}=category==='All'
-   ? await publicCatalogueClient().rpc('cp_public_storefront',{p_product_id:null,p_after:after})
-   : await publicCatalogueClient().rpc('cp_public_category_page_v1',{p_category:category,p_after:after});
- if(error)return fail();return {success:true,...await grouped(normalizePublicPage(data))};}catch{return fail();}
+ if(typeof query!=='string'||query.length>120)return fail();
+ try {
+   const { data, error } = await publicCatalogueClient()
+     .rpc('cp_public_catalogue_page_v2', {
+       p_category: category,
+       p_after: after,
+       p_query: query.trim()
+     });
+
+   if (
+     error ||
+     !Array.isArray(data) ||
+     data.some(row =>
+       !row ||
+       !Object.hasOwn(row, 'family_key') ||
+       (row.family_key !== null && row.family_key !== row.id)
+     )
+   ) return fail();
+
+   return { success: true, ...normalizePublicPage(data) };
+ } catch {
+   return fail();
+ }
 }
 export async function fetchPublicProduct(id){
  if(!isPublicUuid(id))return {success:true,product:null};
@@ -76,13 +80,18 @@ export async function fetchPublicProduct(id){
 export async function fetchOfficialStorefront() {
   try {
     const { data, error } = await publicCatalogueClient()
-      .rpc('cp_public_official_storefront');
+      .rpc('cp_public_official_storefront_v2');
 
     if (
       error ||
       !data ||
       !Array.isArray(data.products) ||
-      data.products.length > 6
+      data.products.length > 6 ||
+      data.products.some(row =>
+        !row ||
+        !Object.hasOwn(row, 'family_key') ||
+        (row.family_key !== null && row.family_key !== row.id)
+      )
     ) return fail();
 
     const slug = data.slug;
@@ -98,7 +107,7 @@ export async function fetchOfficialStorefront() {
     return {
       success: true,
       slug,
-      ...await grouped(normalizePublicPage(data.products))
+      ...normalizePublicPage(data.products)
     };
   } catch {
     return fail();

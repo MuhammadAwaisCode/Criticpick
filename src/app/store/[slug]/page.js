@@ -190,7 +190,7 @@ export default async function VendorStore({
   const db = publicCatalogueClient();
 
   const { data, error } = await db.rpc(
-    'cp_public_vendor_store_v1',
+    'cp_public_vendor_store_v2',
     { p_slug: slug, p_after: after }
   );
 
@@ -202,7 +202,12 @@ export default async function VendorStore({
     typeof data.name !== 'string' ||
     !data.name.trim() ||
     !Array.isArray(data.products) ||
-    data.products.length > 25
+    data.products.length > 25 ||
+    data.products.some(row =>
+      !row ||
+      !Object.hasOwn(row, 'family_key') ||
+      (row.family_key !== null && row.family_key !== row.id)
+    )
   ) throw Error('Invalid store response.');
 
   const [appearance, logo, banner, seo] = await Promise.all([
@@ -448,7 +453,9 @@ export default async function VendorStore({
                   />
 
                   <h3 className="mt-3 font-semibold">
-                    {product.name}
+                    {product.familyKey
+                      ? product.name.split(' / ')[0]
+                      : product.name}
                   </h3>
 
                   <p className="mt-2 font-medium">

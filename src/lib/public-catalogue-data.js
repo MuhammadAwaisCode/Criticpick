@@ -21,7 +21,7 @@ export function normalizePublicProduct(row){
     : null;
 
  const images=row.image_ids.map(id=>publicImageUrl(row.id,id));
- return {id:row.id,name:row.name,category:typeof row.category==='string'?row.category:'',currency:'PKR',price,originalPrice,...(isYoutubeVideoId(row.youtube_video_id)?{youtubeVideoId:row.youtube_video_id}:{}),image:images[0],images,description:typeof row.description==='string'?row.description:'',inStock:row.in_stock,status:row.in_stock?'In Stock':'Out of Stock',statusColor:row.in_stock?'text-green-600':'text-red-500'};
+ return {id:row.id,...(row.family_key===row.id?{familyKey:row.id}:{}),name:row.name,category:typeof row.category==='string'?row.category:'',currency:'PKR',price,originalPrice,...(isYoutubeVideoId(row.youtube_video_id)?{youtubeVideoId:row.youtube_video_id}:{}),image:images[0],images,description:typeof row.description==='string'?row.description:'',inStock:row.in_stock,status:row.in_stock?'In Stock':'Out of Stock',statusColor:row.in_stock?'text-green-600':'text-red-500'};
 }
 export function normalizePublicPage(data){
  if(!Array.isArray(data)||data.length>49)throw new Error('Invalid catalogue response');

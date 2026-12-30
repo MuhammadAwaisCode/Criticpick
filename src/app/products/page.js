@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, Suspense } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import ProductCard from '@/components/ProductCard';
@@ -23,10 +23,15 @@ function CategoryRoute() {
   const params = useSearchParams();
   const value = (params.get('category') || '').trim().slice(0,100);
   const category = /^(beauty|beauty & personal care)$/i.test(value) ? 'Beauty' : value || 'All';
-  return <ProductsInner key={category} activeCategory={category} />;
+  const query = (params.get('q') || '').trim().slice(0, 120);
+  return <ProductsInner
+    key={JSON.stringify([category, query])}
+    activeCategory={category}
+    activeQuery={query}
+  />;
 }
 
-function ProductsInner({ activeCategory }) {
+function ProductsInner({ activeCategory, activeQuery }) {
   const searchParams     = useSearchParams();
   const router           = useRouter();
 
@@ -45,19 +50,19 @@ function ProductsInner({ activeCategory }) {
 
   useEffect(() => {
     let active = true;
-    fetchPublicStorefront(null, activeCategory).then(result => {
+    fetchPublicStorefront(null, activeCategory, activeQuery).then(result => {
       if (!active) return;
       if (result?.success) {setProducts(result.products);setNext(result.next);}
       else setError('Catalogue temporarily unavailable.');
     }).catch(() => { if (active) setError('Catalogue temporarily unavailable.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [activeCategory]);
+  }, [activeCategory, activeQuery]);
 
   async function loadMoreRows(){
     if(!next||moreBusy)return;
     setMoreBusy(true);setMoreError('');
-    try{const r=await fetchPublicStorefront(next, activeCategory);if(!r.success)throw new Error();
+    try{const r=await fetchPublicStorefront(next, activeCategory, activeQuery);if(!r.success)throw new Error();
       setProducts(old=>{const seen=new Set(old.map(p=>p.familyKey??p.id));return [...old,...r.products.filter(p=>!seen.has(p.familyKey??p.id))];});setNext(r.next);
     }catch{setMoreError('Could not load more products. Please retry.');}finally{setMoreBusy(false);}
   }
@@ -85,29 +90,16 @@ function ProductsInner({ activeCategory }) {
     : PAGE_SIZE;
 
   // ── 2. Filter + search + sort on dynamic products ──────────────────────
-  const filteredProducts = useMemo(() => {
-    let list = products;
+  const filteredProducts = [...products];
 
-    // Free-text search
-    if (urlQuery) {
-      list = list.filter(
-        (p) =>
-          p.name.toLowerCase().includes(urlQuery) ||
-          (p.brand || '').toLowerCase().includes(urlQuery) ||
-          p.category.toLowerCase().includes(urlQuery),
-      );
-    }
+  const sameCurrency =
+    new Set(filteredProducts.map(p => p.currency)).size <= 1;
 
-    // Sort
-    const sorted = [...list];
-    const sameCurrency = new Set(sorted.map(p => p.currency)).size <= 1;
-    switch (sortBy) {
-      case 'price-asc':    if (sameCurrency) sorted.sort((a, b) => a.price - b.price);             break;
-      case 'price-desc':   if (sameCurrency) sorted.sort((a, b) => b.price - a.price);             break;
-      default: break;
-    }
-    return sorted;
-  }, [products, urlQuery, sortBy]);
+  if (sameCurrency && sortBy === 'price-asc') {
+    filteredProducts.sort((a, b) => a.price - b.price);
+  } else if (sameCurrency && sortBy === 'price-desc') {
+    filteredProducts.sort((a, b) => b.price - a.price);
+  }
 
   const visibleProducts = filteredProducts.slice(0, visibleCount);
   const hasMore         = visibleCount < filteredProducts.length;
@@ -168,7 +160,7 @@ function ProductsInner({ activeCategory }) {
             </p>
           ) : (
             <p className="text-sm text-stone-600">
-              Browse available listings. Search and sorting apply to the loaded catalogue preview.
+              Browse available listings. Sorting applies to loaded products.
             </p>
           )}
         </div>
