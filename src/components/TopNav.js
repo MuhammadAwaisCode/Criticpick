@@ -73,6 +73,7 @@ function readLocation() {
 
     if (
       !value ||
+      value.isPrecise !== true ||
       typeof value.displayLabel !== 'string' ||
       !value.displayLabel.trim()
     ) {
@@ -85,9 +86,7 @@ function readLocation() {
       Number.isFinite(value.lng) &&
       Math.abs(value.lng) <= 180;
 
-    return valid
-      ? value
-      : { ...value, lat: null, lng: null };
+    return valid ? value : null;
 
   } catch {
     return null;
@@ -170,48 +169,39 @@ export default function TopNav() {
     if (savedLocation) return;
 
     const controller = new AbortController();
-    const fetchIPLocation = async () => {
+    const timeout = setTimeout(() => controller.abort(), 4000);
+
+    async function fetchIPLocation() {
       try {
-        const res = await fetch('https://ipapi.co/json/', {
-          signal: controller.signal
+        const res = await fetch('/api/location', {
+          signal: controller.signal,
+          cache: 'no-store'
         });
 
         if (!res.ok) return;
-        const data = await res.json();
 
-        if (data && data.country_name) {
-          const city = data.city || '';
-          const region = data.region || '';
-          const country = data.country_name;
+        const { location: locData } = await res.json();
 
-          const locData = {
-            area: region,
-            city: city,
-            country: country,
-            displayLabel: city ? `${city}, ${country}` : country,
-            lat: data.latitude || null,
-            lng: data.longitude || null,
-          };
+        if (
+          controller.signal.aborted ||
+          preciseChosen.current ||
+          !locData?.displayLabel
+        ) return;
 
-          if (controller.signal.aborted || preciseChosen.current) return;
-
-          setLocation(locData);
-
-          try {
-            localStorage.setItem('criticpick_user_location', JSON.stringify(locData));
-          } catch {
-            /* Storage is optional. */
-          }
-        }
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          console.error('IP Geolocation failed:', err);
-        }
+        setLocation(locData);
+      } catch {
+        // Keep the default market when detection is unavailable.
+      } finally {
+        clearTimeout(timeout);
       }
-    };
+    }
 
     void fetchIPLocation();
-    return () => controller.abort();
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
   }, [savedLocation]);
 
   // Close location modal on click outside
@@ -414,7 +404,7 @@ export default function TopNav() {
   };
 
   const mapQuery =
-    location?.lat && location?.lng
+    Number.isFinite(location?.lat) && Number.isFinite(location?.lng)
       ? `${location.lat},${location.lng}`
       : encodeURIComponent(location?.displayLabel || 'Pakistan');
 
@@ -496,7 +486,7 @@ export default function TopNav() {
             </div>
 
             {/* Live Interactive Google Map with Zoom Controls */}
-            <div className="relative w-full h-36 rounded-lg overflow-hidden mb-3 border border-gray-200 bg-gray-100 shadow-inner">
+            <div className="relative w-full h-60 rounded-lg overflow-hidden mb-3 border border-gray-200 bg-gray-100 shadow-inner">
               <iframe
                 title="Live Google Map"
                 src={mapEmbedUrl}
