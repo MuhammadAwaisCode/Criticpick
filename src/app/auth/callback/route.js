@@ -19,7 +19,7 @@ function requestedRole(params) {
 export async function GET(request) {
   const { searchParams, origin } = new URL(request.url);
   const roleHint = requestedRole(searchParams);
-  const failurePath = ['affiliate', 'affiliater'].includes(roleHint)
+  let failurePath = ['affiliate', 'affiliater'].includes(roleHint)
     ? '/signin/affiliater?error=auth-failed'
     : '/signin?error=auth-failed';
 
@@ -35,11 +35,20 @@ export async function GET(request) {
     const account = await getAccount(db);
     const role = requestedRole(searchParams);
     const affiliate = role === 'affiliate' || role === 'affiliater';
-    if ((affiliate || role === 'vendor') && (!data?.user?.id || account?.id !== data.user.id)) throw new Error('Identity mismatch');
+    if ((affiliate || role === 'vendor') && (!data?.user?.id || account?.id !== data.user.id)) {
+      if (
+        affiliate &&
+        typeof data?.user?.role === 'string' &&
+        data.user.role !== 'authenticated'
+      ) {
+        failurePath = '/signin/affiliater?error=account-unavailable';
+      }
+      throw new Error('Identity mismatch');
+    }
     if (affiliate && ['google', 'google-signup'].includes(searchParams.get('flow'))) {
-      const registration = searchParams.get('flow') === 'google-signup';
-      const newApplicant = registration &&
+      const newApplicant =
         isActiveCustomer(account) &&
+        !hasRole(account, 'affiliate') &&
         !hasRole(account, 'superadmin');
       if (
         !nativeAuthEnabled(process.env) ||

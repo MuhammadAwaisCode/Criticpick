@@ -47,9 +47,11 @@ function AffiliaterSignInForm() {
   const [formValues, setFormValues] = useState({ identifier: '', password: '' });
   const [errors, setErrors] = useState({});
   const [authError, setAuthError] = useState(
-    searchParams.get('error') === 'auth-failed'
-      ? 'Authentication could not be verified. Please use your registered account or contact support.'
-      : ''
+    searchParams.get('error') === 'account-unavailable'
+      ? 'This account cannot be used for affiliate registration or sign-in. Please use another account.'
+      : searchParams.get('error') === 'auth-failed'
+        ? 'Authentication could not be verified. Please use your registered account or contact support.'
+        : ''
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -276,6 +278,10 @@ function AffiliaterSignInForm() {
         setAuthError('Sign out before starting another Google login.');
         return;
       }
+
+      try {
+        sessionStorage.removeItem('cp-affiliate-google-registration');
+      } catch {}
 
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
